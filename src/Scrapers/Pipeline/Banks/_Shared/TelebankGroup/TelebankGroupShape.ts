@@ -5,8 +5,10 @@
  * Auth is the session cookies the API-DIRECT-CALL login set, kept by the
  * node transport, plus the routing headers every Titan call echoes from
  * them ({@link titanHeaders}); balance and transactions name their account
- * in `accountnumber`. Every answer passes {@link checkTitanBody} first. All
- * three Titan calls are GET. balanceKind=account.
+ * in `accountnumber`. Every answer passes {@link checkTitanBody} first; the
+ * transactions read uses {@link checkTitanTxnsBody}, which reads the bank's
+ * empty-window warning as an empty page. All three Titan calls are GET.
+ * balanceKind=account.
  *
  * Every brand reads the same Titan host, so the factory owns the URLs, the
  * headers, the check and the extractors. The step name and the
@@ -32,6 +34,7 @@ import {
   titanHeaders,
 } from './TelebankGroupShapeHelpers.js';
 import { txnsExtractPage, txnsUrl, txnsVars } from './TelebankGroupShapeTxns.js';
+import checkTitanTxnsBody from './TelebankGroupShapeTxnsCheck.js';
 
 /** One Telebank brand's binding of the shared family contract. */
 interface ITelebankGroupShapeArgs {
@@ -60,6 +63,9 @@ const BALANCE_STEP: TelebankShape['balance'] = {
   method: 'GET',
   extraHeaders: titanHeaders,
 };
+
+/** The transactions read's check: empty-window warning → empty page. */
+const TXNS_BODY_CHECKS = { txns: checkTitanTxnsBody } as const;
 
 /**
  * Transactions step — one date-range page; the brand supplies its own
@@ -101,6 +107,7 @@ function makeTelebankGroupShape(args: ITelebankGroupShapeArgs): TelebankShape {
     accountNumberOf,
     callAccountIdOf,
     checkBody: checkTitanBody,
+    checkBodyByOperation: TXNS_BODY_CHECKS,
     ...brandSteps(args),
   };
 }

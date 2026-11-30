@@ -69,6 +69,7 @@ const RUNS = [
   ['a login bound to another id', 'mi6Mismatch', CREDS],
   ['a malformed redirect token', 'malformedHopXsrf', CREDS],
   ['a Titan error', 'titanError', CREDS],
+  ['an empty transactions window', 'titanEmptyWindow', CREDS],
   ['a Titan HTTP failure', 'titan500', CREDS],
 ] as const;
 

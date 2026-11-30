@@ -1,12 +1,12 @@
 # Discount Bank
 
-|                |                                                                                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CompanyTypes` | `Discount`                                                                                                                                                           |
-| Engine         | **API-direct** (no browser): the bank's web login API and Titan gateway on `start.telebank.co.il`                                                                    |
-| Credentials    | `id`, `password`, `num`                                                                                                                                              |
-| OTP            | —                                                                                                                                                                    |
-| Phase chain    | [API-DIRECT-CALL](../phases/api-direct-call.md) → [API-DIRECT-SCRAPE](../phases/api-direct-scrape.md)                                                                |
+|                |                                                                                                                                                        |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `CompanyTypes` | `Discount`                                                                                                                                             |
+| Engine         | **API-direct** (no browser): the bank's web login API and Titan gateway on `start.telebank.co.il`                                                      |
+| Credentials    | `id`, `password`, `num`                                                                                                                                |
+| OTP            | —                                                                                                                                                      |
+| Phase chain    | [API-DIRECT-CALL](../phases/api-direct-call.md) → [API-DIRECT-SCRAPE](../phases/api-direct-scrape.md)                                                  |
 | Source         | [`Banks/BankPipelineTableA.ts`](https://github.com/sergienko4/israeli-bank-scrapers/blob/{{BRANCH}}/src/Scrapers/Pipeline/Banks/BankPipelineTableA.ts) |
 
 ## Quick example
@@ -101,7 +101,9 @@ the retail app as referer), then `accountnumber`. The shape's
 `FormatAccountID` users see, which stays the account number in the result.
 
 Every answer passes `checkTitanBody` (`TelebankGroupShapeCheck.ts`) before it is
-read. Each refusal fails as `GENERIC` and never quotes the bank:
+read; the transactions read passes `checkTitanTxnsBody`
+(`TelebankGroupShapeTxnsCheck.ts`) first. Each refusal fails as `GENERIC` and
+never quotes the bank:
 
 | Answer                                                                           | Refusal                         |
 | -------------------------------------------------------------------------------- | ------------------------------- |
@@ -113,12 +115,18 @@ read. Each refusal fails as `GENERIC` and never quotes the bank:
 | more than 8 accounts                                                             | `titan accounts over budget`    |
 | `CurrentAccountLastTransactions.OperationEntry` missing or not a list of objects | `titan transactions unverified` |
 
-The driver gives the check no step, so the rules key on the container an
-answer carries; an answer with neither passes. An accounts answer without
-one reads as no accounts and fails the run at the phase's
-`zeroAccountsGuard` floor; a transactions answer without one reads as no
-entries. A balance answer has no rule of its own: `balanceExtract` reads
-`AccountBalance`, then `AccountAvailableBalance`, then 0. Transactions send
-only a start date
+One transactions-only exception: an `Error` with `SeverityCode: WARNING` and
+`ReturnedCode: RET010297` (or, when `ReturnedCode` is empty, `GeneratedCode:
+577324`) reports that the selected window has no movements. The transactions
+read returns an empty `OperationEntry` list instead of failing. The bank's
+`MsgText` is never read. The same envelope on the accounts or balance read
+still fails as `titan answer error`.
+
+The generic check keys on the container an answer carries; an answer with
+neither passes. An accounts answer without one reads as no accounts and fails
+the run at the phase's `zeroAccountsGuard` floor; a transactions answer without
+one reads as no entries. A balance answer has no rule of its own:
+`balanceExtract` reads `AccountBalance`, then `AccountAvailableBalance`, then 0.
+Transactions send only a start date
 (`windowNarrowing: 'lowerBoundOnly'`). See
 [api-direct-scrape](../phases/api-direct-scrape.md) for the phase contract.
