@@ -22,6 +22,7 @@ import {
   txnsExtractPage,
   txnsUrl,
 } from '../../../../../Scrapers/Pipeline/Banks/_Shared/TelebankGroup/TelebankGroupShapeTxns.js';
+import checkTitanTxnsBody from '../../../../../Scrapers/Pipeline/Banks/_Shared/TelebankGroup/TelebankGroupShapeTxnsCheck.js';
 import DISCOUNT_SHAPE from '../../../../../Scrapers/Pipeline/Banks/Discount/scrape/DiscountShape.js';
 import type {
   ApiBody,
@@ -169,6 +170,9 @@ describe('DISCOUNT_SHAPE wiring', () => {
 
   it('checks every Titan answer and sends the Titan headers on every call', () => {
     expect(DISCOUNT_SHAPE.checkBody).toBe(checkTitanBody);
+    expect(DISCOUNT_SHAPE.checkBodyByOperation?.txns).toBe(checkTitanTxnsBody);
+    expect(DISCOUNT_SHAPE.checkBodyByOperation?.customer).toBeUndefined();
+    expect(DISCOUNT_SHAPE.checkBodyByOperation?.balance).toBeUndefined();
     expect(DISCOUNT_SHAPE.customer.extraHeaders).toBe(titanHeaders);
     expect(DISCOUNT_SHAPE.balance.extraHeaders).toBe(titanHeaders);
     expect(DISCOUNT_SHAPE.transactions.extraHeaders).toBe(titanHeaders);

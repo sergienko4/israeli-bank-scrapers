@@ -143,6 +143,17 @@ describe('Discount browserless login', () => {
     expect(summary).toEqual(expected);
   });
 
+  it('reads the empty-window warning as no rows, not a failure', async () => {
+    const run = await runDiscount('titanEmptyWindow');
+    expect(run.result.success).toBe(true);
+    const accounts = run.result.accounts ?? [];
+    const allTxns = accounts.flatMap(account => account.txns);
+    expect(accounts).toHaveLength(DISCOUNT_MOCK_ACCOUNTS.length);
+    expect(allTxns).toHaveLength(0);
+    expect(run.result.errorMessage ?? '').not.toContain(DC_BANK_NOTICE);
+    expect(run.trail).toEqual(COLD_TRAIL);
+  });
+
   it.each(REFUSALS)('fails $name, going no further', async (refusal: IRefusal) => {
     const run = await runDiscount(refusal.fault, refusal.creds);
     expect(run.result.success).toBe(false);

@@ -1,12 +1,12 @@
 # Mercantile Bank
 
-|                |                                                                                                                                                                              |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CompanyTypes` | `Mercantile`                                                                                                                                                                 |
-| Engine         | **API-direct** (no browser): the bank's web login API and Titan gateway on `start.telebank.co.il`                                                                            |
-| Credentials    | `id`, `password`, `num`                                                                                                                                                      |
-| OTP            | —                                                                                                                                                                            |
-| Phase chain    | [API-DIRECT-CALL](../phases/api-direct-call.md) → [API-DIRECT-SCRAPE](../phases/api-direct-scrape.md)                                                                        |
+|                |                                                                                                                                                        |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `CompanyTypes` | `Mercantile`                                                                                                                                           |
+| Engine         | **API-direct** (no browser): the bank's web login API and Titan gateway on `start.telebank.co.il`                                                      |
+| Credentials    | `id`, `password`, `num`                                                                                                                                |
+| OTP            | —                                                                                                                                                      |
+| Phase chain    | [API-DIRECT-CALL](../phases/api-direct-call.md) → [API-DIRECT-SCRAPE](../phases/api-direct-scrape.md)                                                  |
 | Source         | [`Banks/BankPipelineTableB.ts`](https://github.com/sergienko4/israeli-bank-scrapers/blob/{{BRANCH}}/src/Scrapers/Pipeline/Banks/BankPipelineTableB.ts) |
 
 ## Quick example
@@ -54,14 +54,16 @@ After login, `MERCANTILE_SHAPE` (`Banks/Mercantile/scrape/MercantileShape.ts`)
 binds the shared Telebank group shape, `makeTelebankGroupShape`, under its own
 step name `MercantileScrape` and window stance (`lowerBoundOnly`). Mercantile
 reads the same Titan gateway as Discount, with the same reads, headers and
-answer checks; see the Discount
-[hard-model post-auth](discount.md#hard-model-post-auth) and
+answer checks, including the transactions empty-window warning; see the
+Discount [hard-model post-auth](discount.md#hard-model-post-auth) and
 [api-direct-scrape](../phases/api-direct-scrape.md) for the phase contract.
 
 ## Known quirks
 
 - Mocked tests cover the Mercantile login with its own brand values; no live
   Mercantile run has been recorded yet.
+- The transactions empty-window handling comes from the shared family check.
+  It has not been observed live at Mercantile.
 - The `?bank=m` query on the login page and referer is the configured entry to
   Mercantile's login, checked only against the mocked bank so far; if the bank
   answers it with another page, the run fails as `GENERIC` rather than logging

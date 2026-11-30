@@ -123,6 +123,15 @@ describe('Mercantile browserless login (Telebank group)', () => {
     expect(summary).toEqual(expected);
   });
 
+  it('reads the empty-window warning as no rows', async () => {
+    const run = await runMercantile('titanEmptyWindow', CREDS);
+    const accounts = run.result.accounts ?? [];
+    const allTxns = accounts.flatMap(account => account.txns);
+    expect(run.result.success).toBe(true);
+    expect(allTxns).toHaveLength(0);
+    expect(run.trail).toEqual(BRAND_TRAIL);
+  });
+
   it("is refused at the login page when the run opens Discount's", async () => {
     const brand = { ...MERCANTILE_MOCK_BRAND, companyId: CompanyTypes.Discount };
     const run = await runDiscount('none', CREDS, brand);

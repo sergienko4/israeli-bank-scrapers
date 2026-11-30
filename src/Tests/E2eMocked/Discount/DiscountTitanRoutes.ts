@@ -27,7 +27,7 @@ const BALANCE_PATH = `${TITAN_PATH}accountDetails/infoAndBalance/`;
 const TXNS_PATH = `${TITAN_PATH}lastTransactions/transactions/`;
 
 /** One account read: answers for the account its path and header name. */
-type AccountAnswer = (account: ISynAccount, call: IRecordedCall) => Response;
+type AccountAnswer = (account: ISynAccount, call: IRecordedCall, run: IDiscountMockRun) => Response;
 
 /** No account: what a read finds when its path and `AccountNumber` disagree or name none. */
 const NO_ACCOUNT: ISynAccount = { id: '', display: '', balance: 0, amounts: [] };
@@ -63,9 +63,9 @@ function namedAccountOf(call: IRecordedCall, prefix: string): ISynAccount {
  * @returns A route answering 400 for an unknown or unnamed account.
  */
 function accountRoute(prefix: string, answer: AccountAnswer): Route {
-  return (call: IRecordedCall): Response => {
+  return (call: IRecordedCall, run: IDiscountMockRun): Response => {
     const account = namedAccountOf(call, prefix);
-    return account === NO_ACCOUNT ? errorReply(400) : answer(account, call);
+    return account === NO_ACCOUNT ? errorReply(400) : answer(account, call, run);
   };
 }
 
@@ -79,14 +79,27 @@ function balanceOf(account: ISynAccount): Response {
 }
 
 /**
- * One account's rows, from the window's start.
+ * One account's rows, from the window's start, or the synthetic empty-window
+ * warning under `titanEmptyWindow`.
  * @param account - The named account.
  * @param call - The recorded request.
- * @returns The `CurrentAccountLastTransactions` answer; 400 for another start.
+ * @param run - The run's state.
+ * @returns The `CurrentAccountLastTransactions` answer, the warning, or 400
+ * for another start.
  */
-function txnsOf(account: ISynAccount, call: IRecordedCall): Response {
+function txnsOf(account: ISynAccount, call: IRecordedCall, run: IDiscountMockRun): Response {
   const fromDate = new URL(call.url).searchParams.get('FromDate');
   if (fromDate !== DC_FROM_DATE) return errorReply(400);
+  if (run.fault === 'titanEmptyWindow') {
+    return json({
+      Error: {
+        MsgText: DC_BANK_NOTICE,
+        ReturnedCode: 'RET010297',
+        SeverityCode: 'WARNING',
+        GeneratedCode: '577324',
+      },
+    });
+  }
   return json({ CurrentAccountLastTransactions: { OperationEntry: rowsOf(account) } });
 }
 

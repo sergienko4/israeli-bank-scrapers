@@ -27,6 +27,7 @@ export type DiscountFault =
   | 'loginQuery'
   | 'mi6Mismatch'
   | 'titanError'
+  | 'titanEmptyWindow'
   | 'titan500';
 
 /** What one run remembers between calls. */
