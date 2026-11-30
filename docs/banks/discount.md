@@ -115,12 +115,15 @@ never quotes the bank:
 | more than 8 accounts                                                             | `titan accounts over budget`    |
 | `CurrentAccountLastTransactions.OperationEntry` missing or not a list of objects | `titan transactions unverified` |
 
-One transactions-only exception: an `Error` with `SeverityCode: WARNING` and
-`ReturnedCode: RET010297` (or, when `ReturnedCode` is empty, `GeneratedCode:
-577324`) reports that the selected window has no movements. The transactions
-read returns an empty `OperationEntry` list instead of failing. The bank's
-`MsgText` is never read. The same envelope on the accounts or balance read
-still fails as `titan answer error`.
+One transactions-only exception: an `Error` or `error` with `SeverityCode:
+WARNING` and `ReturnedCode: RET010297` (or, when `ReturnedCode` is empty,
+`GeneratedCode: 577324`) reports that the selected window has no movements.
+The transactions read returns an empty `OperationEntry` list instead of
+failing. The bank's `MsgText` is never read. The exception applies only when the
+answer's one set field is the warning; null siblings are ignored. Any other set
+field — `actionRequired`, another error, a data container, or an unknown field
+inside the warning — fails through the generic check. The same envelope on the
+accounts or balance read still fails as `titan answer error`.
 
 The generic check keys on the container an answer carries; an answer with
 neither passes. An accounts answer without one reads as no accounts and fails

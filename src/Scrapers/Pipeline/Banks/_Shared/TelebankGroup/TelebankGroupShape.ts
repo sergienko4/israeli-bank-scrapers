@@ -5,10 +5,9 @@
  * Auth is the session cookies the API-DIRECT-CALL login set, kept by the
  * node transport, plus the routing headers every Titan call echoes from
  * them ({@link titanHeaders}); balance and transactions name their account
- * in `accountnumber`. Every answer passes {@link checkTitanBody} first; the
- * transactions read uses {@link checkTitanTxnsBody}, which reads the bank's
- * empty-window warning as an empty page. All three Titan calls are GET.
- * balanceKind=account.
+ * in `accountnumber`. The transactions read runs {@link checkTitanTxnsBody}
+ * first; it delegates every non-warning answer to {@link checkTitanBody}.
+ * All three Titan calls are GET. balanceKind=account.
  *
  * Every brand reads the same Titan host, so the factory owns the URLs, the
  * headers, the check and the extractors. The step name and the

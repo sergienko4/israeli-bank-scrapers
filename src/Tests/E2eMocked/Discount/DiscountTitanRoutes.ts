@@ -79,11 +79,13 @@ function balanceOf(account: ISynAccount): Response {
 }
 
 /**
- * One account's rows, from the window's start.
+ * One account's rows, from the window's start, or the synthetic empty-window
+ * warning under `titanEmptyWindow`.
  * @param account - The named account.
  * @param call - The recorded request.
  * @param run - The run's state.
- * @returns The `CurrentAccountLastTransactions` answer; 400 for another start.
+ * @returns The `CurrentAccountLastTransactions` answer, the warning, or 400
+ * for another start.
  */
 function txnsOf(account: ISynAccount, call: IRecordedCall, run: IDiscountMockRun): Response {
   const fromDate = new URL(call.url).searchParams.get('FromDate');

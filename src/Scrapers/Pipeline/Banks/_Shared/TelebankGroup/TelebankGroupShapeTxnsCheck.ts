@@ -3,14 +3,15 @@
  *
  * <p>The Titan `/Date` read answers HTTP 200 with an `Error` envelope whose
  * `SeverityCode` is `WARNING` and whose `ReturnedCode` is `RET010297` (or
- * `GeneratedCode` is `577324`) when the requested window has no transactions.
- * The bank's own message says it found no matching movements. That envelope is
- * an empty page, not a refusal, so the transactions read turns it into an empty
- * `OperationEntry` list. Every other envelope still passes through
- * {@link checkTitanBody}, which keeps every other read fail-closed.
+ * `GeneratedCode` is `577324` when `ReturnedCode` is empty) when the requested
+ * window has no transactions. That envelope is an empty page, not a refusal,
+ * so the transactions read turns it into an empty `OperationEntry` list.
  *
- * <p>The bank's text is never read. The check only compares the stable code and
- * severity fields, so no `MsgText`, customer data or raw body leaves the check.
+ * <p>Only an answer whose one set field is that warning is normalized. Null or
+ * undefined siblings are ignored; any other set field — `actionRequired`,
+ * another error, a data container, or a future refusal — delegates the answer
+ * to {@link checkTitanBody} unchanged. An unknown field set inside the error
+ * object also fails closed. The check never reads or copies the bank's text.
  */
 
 import type { ApiBody } from '../../../Phases/ApiDirectScrape/IApiDirectScrapeShape.js';
@@ -27,6 +28,20 @@ const EMPTY_WINDOW_GENERATED = '577324';
 /** The severity that marks the envelope as a warning, not a refusal. */
 const WARNING = 'WARNING';
 
+/** The uppercase error field the bank uses. */
+const ERROR_FIELD = 'Error';
+
+/** The lowercase error field the bank may use. */
+const LOWER_ERROR_FIELD = 'error';
+
+/** The fields the bank's warning envelope carries; any other set field fails. */
+const KNOWN_WARNING_FIELDS: Readonly<Record<string, true>> = Object.freeze({
+  MsgText: true,
+  ReturnedCode: true,
+  SeverityCode: true,
+  GeneratedCode: true,
+});
+
 /**
  * Whether a value is a JSON object (not null, not an array).
  * @param value - Any value.
@@ -34,6 +49,15 @@ const WARNING = 'WARNING';
  */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Whether a field is set to anything but null.
+ * @param value - Field value.
+ * @returns True when the field is not null or undefined.
+ */
+function isSet(value: unknown): boolean {
+  return value !== undefined && value !== null;
 }
 
 /**
@@ -47,31 +71,68 @@ function codeOf(value: unknown): string {
 }
 
 /**
+ * The answer's own keys whose value is set.
+ * @param body - A Titan answer.
+ * @returns Keys whose value is neither null nor undefined.
+ */
+function setKeysOf(body: ApiBody): readonly string[] {
+  const keys = Object.keys(body);
+  return keys.filter(key => isSet(body[key]));
+}
+
+/**
+ * Whether the warning object carries an unknown set field.
+ * @param error - The warning object.
+ * @returns True when a field outside the known warning set is set.
+ */
+function hasUnknownWarningField(error: Record<string, unknown>): boolean {
+  const keys = Object.keys(error);
+  return keys.some(key => !Object.hasOwn(KNOWN_WARNING_FIELDS, key) && isSet(error[key]));
+}
+
+/**
  * Whether an `Error`/`error` value is the bank's empty-window warning.
+ *
+ * <p>`ReturnedCode` wins whenever it is a non-empty scalar. A malformed value
+ * (object, array, boolean) is not treated as absent; it fails closed.
  * @param error - The envelope's error value.
  * @returns True for `WARNING` plus the empty-window code.
  */
 function isEmptyWindowWarning(error: unknown): boolean {
   if (!isRecord(error)) return false;
+  if (hasUnknownWarningField(error)) return false;
   if (codeOf(error.SeverityCode).toUpperCase() !== WARNING) return false;
-  const returned = codeOf(error.ReturnedCode);
-  if (returned !== '') return returned === EMPTY_WINDOW_CODE;
+  const returned = error.ReturnedCode;
+  const hasReturnedCode = isSet(returned) && returned !== '';
+  if (hasReturnedCode) return codeOf(returned) === EMPTY_WINDOW_CODE;
   return codeOf(error.GeneratedCode) === EMPTY_WINDOW_GENERATED;
 }
 
 /**
- * Whether the answer is the transactions read's empty-window warning.
- *
- * <p>A warning beside a transactions container is not treated as empty: the
- * container may carry rows, and silently replacing it would lose data. That
- * answer falls through to the generic check, which refuses it.
- * @param body - A Titan answer.
- * @returns True when the answer carries only the empty-window warning.
+ * Whether a key names an error field.
+ * @param key - Answer key.
+ * @returns True for `Error` or `error`.
  */
-function isEmptyWindowAnswer(body: ApiBody): boolean {
+function isErrorField(key: string): boolean {
+  return key === ERROR_FIELD || key === LOWER_ERROR_FIELD;
+}
+
+/**
+ * Whether the answer is exactly one set error field carrying the warning.
+ *
+ * <p>Any second set field means the answer may carry rows, a refusal or a
+ * future signal this check does not know. It is delegated to the generic check
+ * instead of being replaced with an empty page.
+ * @param body - A Titan answer.
+ * @returns True when the only set field is the recognized warning.
+ */
+function isWarningOnlyAnswer(body: ApiBody): boolean {
   if (!isRecord(body)) return false;
-  if (Object.hasOwn(body, 'CurrentAccountLastTransactions')) return false;
-  return isEmptyWindowWarning(body.Error ?? body.error);
+  const keys = setKeysOf(body);
+  if (keys.length !== 1) return false;
+  const [key] = keys;
+  if (!isErrorField(key)) return false;
+  return isEmptyWindowWarning(body[key]);
 }
 
 /**
@@ -80,8 +141,8 @@ function isEmptyWindowAnswer(body: ApiBody): boolean {
  * @param body - Successful transactions response body.
  * @returns An empty transactions page, or the generic check's procedure.
  */
-export function checkTitanTxnsBody(body: ApiBody): Procedure<ApiBody> {
-  if (!isEmptyWindowAnswer(body)) return checkTitanBody(body);
+function checkTitanTxnsBody(body: ApiBody): Procedure<ApiBody> {
+  if (!isWarningOnlyAnswer(body)) return checkTitanBody(body);
   return succeed({ CurrentAccountLastTransactions: { OperationEntry: [] } });
 }
 

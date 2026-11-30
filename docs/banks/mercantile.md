@@ -62,6 +62,8 @@ Discount [hard-model post-auth](discount.md#hard-model-post-auth) and
 
 - Mocked tests cover the Mercantile login with its own brand values; no live
   Mercantile run has been recorded yet.
+- The transactions empty-window handling comes from the shared family check.
+  It has not been observed live at Mercantile.
 - The `?bank=m` query on the login page and referer is the configured entry to
   Mercantile's login, checked only against the mocked bank so far; if the bank
   answers it with another page, the run fails as `GENERIC` rather than logging
