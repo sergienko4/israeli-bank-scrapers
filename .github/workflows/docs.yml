@@ -28,16 +28,17 @@ jobs:
           fetch-depth: 0 # mkdocs-git-revision-date-localized needs full history
           persist-credentials: false
 
+      # No Actions caches. This job builds the site `deploy` publishes; a
+      # restored cache is unpacked before the build runs, and any job on
+      # `main` can save entries this job would restore.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
         with:
           node-version-file: .nvmrc
-          cache: npm
+          package-manager-cache: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-          cache: pip
-          cache-dependency-path: requirements-docs.txt
 
       - run: npm ci
 
@@ -63,6 +64,9 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
+    # The site is published from `main` only. `workflow_dispatch` can name any
+    # branch, and this job would deploy whatever that branch built.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

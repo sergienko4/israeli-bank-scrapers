@@ -4,12 +4,13 @@
  * <p>It covers the subset the workflows' conditions use: `!`, `&&`, `||`,
  * `==`, `!=`, parentheses, string and boolean literals, `needs.<job>.result`,
  * `needs.<job>.outputs.<name>`, `steps.<id>.outcome`,
- * `steps.<id>.outputs.<name>`, `github.<name>` and the four status
- * functions. As on GitHub, a
+ * `steps.<id>.outputs.<name>`, `github.<name>`, string `inputs.<name>` and
+ * the four status functions. As on GitHub, a
  * condition that names no status function runs as `success() && (<it>)`,
  * `&&` / `||` short-circuit and yield the operand that decides them, and
  * strings compare case-insensitively. Anything outside the subset throws, so
  * an unmodelled condition fails its test rather than evaluating to a guess.
+ * `evaluateValue` reads a `${{ … }}` value, such as a job output, the same way.
  */
 
 /** A value an expression yields. */
@@ -35,14 +36,15 @@ export interface IGhaStatus {
 }
 
 /**
- * Everything a condition can read. `steps` and `github` are for step-level
- * conditions; a lookup into one the caller did not supply throws.
+ * Everything a condition can read. `steps`, `github` and `inputs` are
+ * optional; a lookup into one the caller did not supply throws.
  */
 export interface IGhaContext {
   readonly needs: Readonly<Record<string, INeed>>;
   readonly status: IGhaStatus;
   readonly steps?: Readonly<Record<string, IStepState>>;
   readonly github?: Readonly<Record<string, string>>;
+  readonly inputs?: Readonly<Record<string, string>>;
 }
 
 type TokenKind = 'op' | 'str' | 'word' | 'end';
@@ -437,22 +439,38 @@ function lookupStep(path: readonly string[], context: IGhaContext): GhaValue {
 }
 
 /**
- * Read a `github.<name>` lookup.
+ * Read a `<root>.<name>` lookup from a flat context such as `github`.
  *
+ * @param values - That context; empty when the caller did not supply it.
  * @param path - The lookup path.
- * @param context - The condition's context.
  * @returns The value; throws on any lookup the evaluator does not model.
  */
-function lookupGithub(path: readonly string[], context: IGhaContext): GhaValue {
+function readFlat(values: Readonly<Record<string, string>>, path: readonly string[]): GhaValue {
   const [, name = '', ...rest] = path;
-  const github = context.github ?? {};
-  const isModelled = rest.length === 0 && Object.hasOwn(github, name);
-  return isModelled ? github[name] : unmodelled(path);
+  const isModelled = rest.length === 0 && Object.hasOwn(values, name);
+  return isModelled ? values[name] : unmodelled(path);
 }
 
 /** Each modelled context, by the first segment of its lookup path. */
 const ROOTS: Readonly<Record<string, (path: readonly string[], context: IGhaContext) => GhaValue>> =
-  { needs: lookupNeed, steps: lookupStep, github: lookupGithub };
+  {
+    needs: lookupNeed,
+    steps: lookupStep,
+    /**
+     * `github.<name>`.
+     * @param path - The lookup path.
+     * @param context - The condition's context.
+     * @returns The value.
+     */
+    github: (path, context) => readFlat(context.github ?? {}, path),
+    /**
+     * `inputs.<name>`, for string inputs.
+     * @param path - The lookup path.
+     * @param context - The condition's context.
+     * @returns The value.
+     */
+    inputs: (path, context) => readFlat(context.inputs ?? {}, path),
+  };
 
 /**
  * Read a lookup path from the context it names.
@@ -644,6 +662,20 @@ export function evaluateIf(source: string, context: IGhaContext): boolean {
   const effective: Node = namesStatus(node) ? node : { kind: 'and', left: implicit, right: node };
   const value = evaluate(effective, context);
   return truthy(value);
+}
+
+/**
+ * Evaluate a `${{ … }}` value, such as a job output, as GitHub does. Unlike
+ * an `if:`, a value gets no implicit `success()`.
+ *
+ * @param source - The value text, bare or `${{ … }}`-wrapped.
+ * @param context - What the value can read.
+ * @returns The string GitHub stores: a boolean becomes `'true'` or `'false'`.
+ */
+export function evaluateValue(source: string, context: IGhaContext): string {
+  const node = parseCondition(source);
+  const value = evaluate(node, context);
+  return String(value);
 }
 
 /**
