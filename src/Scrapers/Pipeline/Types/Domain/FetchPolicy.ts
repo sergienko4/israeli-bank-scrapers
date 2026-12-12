@@ -41,10 +41,10 @@ interface IManualRedirect {
 }
 
 /**
- * `follow` lets fetch follow redirects (the default); `reject` fails on any
- * 3xx; `accept` returns a 3xx as the step's answer while still filing its
- * cookies (a WAF handshake); an {@link IManualRedirect} follows only allowed
- * hops.
+ * `reject` fails on any 3xx (the default); `follow` lets fetch follow
+ * redirects; `accept` returns a 3xx as the step's answer while still filing
+ * its cookies (a WAF handshake); an {@link IManualRedirect} follows only
+ * allowed hops.
  */
 type RedirectPolicy = 'follow' | 'reject' | 'accept' | IManualRedirect;
 

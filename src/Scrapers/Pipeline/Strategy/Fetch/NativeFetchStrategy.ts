@@ -78,10 +78,12 @@ class NativeFetchStrategy implements IFetchStrategy {
 
   /**
    * Redirect seam — the policy a call runs under when it names none. The
-   * base lets fetch follow redirects; transports built for a bank whose
-   * config names a policy replace it in their constructor.
+   * base refuses every 3xx: fetch's own following resends a 307/308 body,
+   * credentials included, to any Location host or scheme. Transports built
+   * for a bank whose config names a policy replace it in their constructor;
+   * a step that must hop names a manual allow-list.
    */
-  protected _redirectDefault: RedirectPolicy = 'follow';
+  protected _redirectDefault: RedirectPolicy = 'reject';
 
   /**
    * Status seam — the statuses this transport's bank decides itself.
@@ -123,7 +125,8 @@ class NativeFetchStrategy implements IFetchStrategy {
   /**
    * Create a NativeFetchStrategy.
    * @param baseUrl - The base URL for API requests.
-   * @param options - Bank defaults; absent policies retain ordinary fetch behavior.
+   * @param options - Bank defaults; an absent policy keeps this transport's
+   *   default, so an unnamed redirect policy refuses every 3xx.
    */
   constructor(baseUrl: string, options: INativeFetchOptions = {}) {
     this._baseUrl = baseUrl;

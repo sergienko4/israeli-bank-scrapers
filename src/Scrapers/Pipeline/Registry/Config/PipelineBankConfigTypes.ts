@@ -107,7 +107,7 @@ export interface ITransportConfig {
    * `reject` refuses any 3xx. A manual policy belongs on a GET step's
    * `redirect` — an api-direct build refuses it here, and a bank with a
    * manual step must default to `reject`.
-   * Default: undefined (`follow` — fetch follows redirects itself).
+   * Default: undefined (`reject`).
    */
   readonly redirectPolicy?: RedirectPolicy;
   /**

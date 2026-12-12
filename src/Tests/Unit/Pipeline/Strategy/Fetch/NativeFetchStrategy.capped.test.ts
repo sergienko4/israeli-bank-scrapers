@@ -538,7 +538,7 @@ function connectTimeoutsThenJson(failures: number): MockFetchImpl {
 describe('capped NativeFetchStrategy — connect timeout retry', () => {
   let originalFetch: typeof globalThis.fetch;
   const strategy = cappedNative(BASE_URL, { redirectPolicy: 'reject' });
-  const following = cappedNative(BASE_URL);
+  const following = cappedNative(BASE_URL, { redirectPolicy: 'follow' });
   const postHopping = cappedNative(BASE_URL, {
     redirectPolicy: { ...ONE_HOP, postAsGet: true },
   });
@@ -743,11 +743,12 @@ describe('capped NativeFetchStrategy — redirect policy', () => {
     expect(init).not.toHaveProperty('redirect');
   });
 
-  it('leaves redirects to fetch without a policy', async () => {
-    const mock = installFetchMock(serveJson);
-    await plain.fetchPost('start', { id: '1' }, { extraHeaders: {} });
-    const [, init] = mock.mock.calls[0];
-    expect(init).not.toHaveProperty('redirect');
+  it('refuses a redirect without a policy', async () => {
+    const mock = installFetchMock(redirectThenHang);
+    const result = await plain.fetchPost('start', { id: '1' }, { extraHeaders: {} });
+    const message = !isOk(result) && result.errorMessage;
+    expect(message).toBe(`POST ${START_URL} HTTP 302 redirect refused`);
+    expect(mock.mock.calls[0][1]).toHaveProperty('redirect', 'manual');
   });
 
   it('caps every redirect hop at the timeout', async () => {

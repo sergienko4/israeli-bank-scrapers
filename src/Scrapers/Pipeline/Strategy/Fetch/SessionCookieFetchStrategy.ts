@@ -5,7 +5,7 @@
  * redirect, else the request URL. Every request sends its origin's jar as one
  * `cookie` header, replacing a caller cookie header in any letter case (an
  * empty jar adds nothing), so a cookie never reaches another host.
- * Under the default `follow` policy fetch follows redirects
+ * Under a `follow` policy fetch follows redirects
  * itself, so a hop's own Set-Cookie lines never reach the jar; under a manual
  * redirect policy the transport files each hop's lines under the hop URL and
  * asks the decorator (`sessionHeadersFor`) for each hop's Cookie header and

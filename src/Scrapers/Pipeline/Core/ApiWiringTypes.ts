@@ -40,7 +40,7 @@ interface IApiWiring extends IWiringFlags {
    * Optional transport settings, handed to the factory untouched: the
    * node:https ClientHello profile (absent keeps Node's default), the
    * domain-jar allow-list (absent keeps the origin jar), the native
-   * transport's default redirect policy (absent keeps `follow`), its
+   * transport's default redirect policy (absent refuses every redirect), its
    * status policy (absent decides no status), its media type defaults and
    * its strict UTF-8 choice (absent reads bodies as `text()` does).
    */
