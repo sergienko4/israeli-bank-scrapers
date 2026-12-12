@@ -79,9 +79,9 @@ class NativeFetchStrategy implements IFetchStrategy {
   /**
    * Redirect seam — the policy a call runs under when it names none. The
    * base refuses every 3xx: fetch's own following resends a 307/308 body,
-   * credentials included, to any Location host or scheme. Transports built
-   * for a bank whose config names a policy replace it in their constructor;
-   * a step that must hop names a manual allow-list.
+   * credentials included, to any Location host, even from https to http.
+   * Transports built for a bank whose config names a policy replace it in
+   * their constructor; a step that must hop names a manual allow-list.
    */
   protected _redirectDefault: RedirectPolicy = 'reject';
 
