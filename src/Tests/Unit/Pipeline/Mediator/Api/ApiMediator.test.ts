@@ -635,15 +635,15 @@ describe('ApiMediator — redirect policy', () => {
   it('hands a GET call policy to the transport', async () => {
     const recorder = makeRecorder();
     const mediator = buildMediator(recorder);
-    await mediator.apiGet('identity.deviceToken', { policy: { redirect: 'follow' } });
+    await mediator.apiGet('identity.deviceToken', { policy: { redirect: 'accept' } });
     const call = recorder.getCalls[0];
-    expect(call.opts.redirect).toBe('follow');
+    expect(call.opts.redirect).toBe('accept');
   });
 
   it.each(POLICY_CALLS)('honors a $label per-call redirect refusal', async ({ call, prefix }) => {
     const response = new Response(null, { status: 302, headers: { location: '/elsewhere' } });
     const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(response);
-    const mediator = buildPolicyMediator();
+    const mediator = buildPolicyMediator({ redirectPolicy: 'accept' });
     const result = await call(mediator, { policy: { redirect: 'reject' } });
     expect(result).toMatchObject({
       success: false,
@@ -655,12 +655,13 @@ describe('ApiMediator — redirect policy', () => {
   it.each(POLICY_CALLS)(
     'lets a $label call override the bank redirect default',
     async ({ call }) => {
-      const response = new Response('{"data":{}}', { status: 200 });
+      const headers = { location: '/elsewhere' };
+      const response = new Response('{"data":{}}', { status: 302, headers });
       const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(response);
       const mediator = buildPolicyMediator({ redirectPolicy: 'reject' });
-      const result = await call(mediator, { policy: { redirect: 'follow' } });
+      const result = await call(mediator, { policy: { redirect: 'accept' } });
       expect(result.success).toBe(true);
-      expect(fetch.mock.calls[0]?.[1]).not.toHaveProperty('redirect');
+      expect(fetch.mock.calls[0]?.[1]?.redirect).toBe('manual');
     },
   );
 

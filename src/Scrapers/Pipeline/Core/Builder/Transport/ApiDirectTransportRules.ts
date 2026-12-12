@@ -5,7 +5,8 @@
  * as GETs, so a POST step names it only with `postAsGet` and a GET step
  * never with it. It is never the bank default, which every POST
  * shares; it allows at least one URL rule and 1–10 hops, and needs the bank
- * default `reject` so no other call follows a redirect unseen.
+ * to name `reject` itself, so its config states that every other call
+ * refuses a redirect.
  */
 
 import type { IStepConfig } from '../../../Mediator/ApiDirectCall/ConfigContracts/index.js';
@@ -156,9 +157,9 @@ function hasHopBudgetOutOfRange(input: IApiDirectRuleInput): boolean {
 }
 
 /**
- * A bank that steers redirects by hand refuses them everywhere else.
+ * A bank that steers redirects by hand names `reject` for every other call.
  * @param input - Rule input.
- * @returns True when a step redirects manually but the bank default is not `reject`.
+ * @returns True when a step redirects manually but the bank names no `reject` default.
  */
 function isManualWithoutRejectDefault(input: IApiDirectRuleInput): boolean {
   const policies = manualPolicies(input);

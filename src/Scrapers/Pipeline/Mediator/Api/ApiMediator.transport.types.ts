@@ -29,7 +29,7 @@ interface IApiMediatorArgs {
   readonly sessionCookies?: boolean;
   /** Registrable domains whose `Domain` cookies the jar keeps (RFC 6265 jar). */
   readonly cookieDomains?: readonly string[];
-  /** Redirect policy for calls that name none; `follow` when absent. */
+  /** Redirect policy for calls that name none; `reject` when absent. */
   readonly redirectPolicy?: RedirectPolicy;
   /** 2xx statuses the bank decides itself; none when absent. */
   readonly statusPolicy?: StatusPolicy;

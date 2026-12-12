@@ -45,11 +45,12 @@ function toCappedFailure(args: ICappedFailureArgs): Procedure<Response> {
 
 /**
  * Connect retries one request may take. Only a single-hop request
- * (`redirect: 'manual'`) is repeated: under `follow` fetch walks redirects
- * itself, so a connect timeout may come from a later hop after the original
- * request was already processed, and replaying it would resend its body.
+ * (`redirect: 'manual'`, which every redirect policy sends) is repeated: a
+ * request that leaves redirects to fetch may time out on a later hop after
+ * the original request was already processed, and replaying it would resend
+ * its body.
  * @param request - The request's wire options and retry policy.
- * @returns The repeat budget, zero when fetch follows redirects itself.
+ * @returns The repeat budget, zero when fetch would follow redirects itself.
  */
 function connectRetriesFor(request: ICappedRequest): number {
   if (request.isConnectRetryDisabled) return 0;
