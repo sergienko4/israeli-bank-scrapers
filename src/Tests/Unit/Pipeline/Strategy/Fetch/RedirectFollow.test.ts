@@ -1,9 +1,9 @@
 /**
  * Unit tests for Strategy/Fetch/RedirectFollow — one request under a redirect
- * policy. `follow` leaves fetch alone; `reject` refuses any 3xx; a manual
- * policy follows allowed hops as GETs (a POST only 302/303 under postAsGet),
- * files each hop's Set-Cookie under the hop URL before building the next hop,
- * and recomputes the Cookie header per hop.
+ * policy. `reject` refuses any 3xx; a manual policy follows allowed hops as
+ * GETs (a POST only 302/303 under postAsGet), files each hop's Set-Cookie
+ * under the hop URL before building the next hop, and recomputes the Cookie
+ * header per hop.
  * The transport seam is a fake that serves canned Responses.
  */
 
@@ -118,26 +118,6 @@ function failureText(result: Procedure<unknown>): string {
   if (isOk(result)) return 'unexpected success';
   return result.errorMessage;
 }
-
-describe('sendUnderPolicy — follow', () => {
-  it('sends the request once with the caller init untouched', async () => {
-    const invoke = serve([ok()]);
-    const run = makeRun(invoke, { policy: 'follow' });
-    const result = await sendUnderPolicy(run);
-    const isSent = isOk(result);
-    expect(isSent).toBe(true);
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke.mock.calls[0][1]).toBe(run.init);
-  });
-
-  it('passes a transport failure through unchanged', async () => {
-    const failure = fail(ScraperErrorTypes.Generic, 'GET start network error: ECONNRESET');
-    const invoke = serve([failure]);
-    const run = makeRun(invoke, { policy: 'follow' });
-    const result = await sendUnderPolicy(run);
-    expect(result).toEqual(failure);
-  });
-});
 
 describe('sendUnderPolicy — reject', () => {
   it.each([301, 302, 303, 307, 308])('refuses a %i', async status => {

@@ -173,8 +173,8 @@ const REFUSALS: readonly IRefusalCase[] = [
     expected: MANUAL_MSG,
   },
   {
-    label: 'a final URL under a follow redirect',
-    steps: [{ ...FINAL, redirect: 'follow' }],
+    label: 'a final URL under an accept redirect',
+    steps: [{ ...FINAL, redirect: 'accept' }],
     expected: MANUAL_MSG,
   },
   {

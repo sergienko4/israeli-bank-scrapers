@@ -8,6 +8,7 @@
 import { jest } from '@jest/globals';
 
 import { ScraperErrorTypes } from '../../../../../Scrapers/Base/ErrorTypes.js';
+import makeInvokeCapped from '../../../../../Scrapers/Pipeline/Strategy/Fetch/CappedInvoke.js';
 import { NETWORK_CONNECT_RETRIES } from '../../../../../Scrapers/Pipeline/Strategy/Fetch/FetchConfig.js';
 import type {
   IManualRedirect,
@@ -538,7 +539,6 @@ function connectTimeoutsThenJson(failures: number): MockFetchImpl {
 describe('capped NativeFetchStrategy — connect timeout retry', () => {
   let originalFetch: typeof globalThis.fetch;
   const strategy = cappedNative(BASE_URL, { redirectPolicy: 'reject' });
-  const following = cappedNative(BASE_URL, { redirectPolicy: 'follow' });
   const postHopping = cappedNative(BASE_URL, {
     redirectPolicy: { ...ONE_HOP, postAsGet: true },
   });
@@ -592,12 +592,12 @@ describe('capped NativeFetchStrategy — connect timeout retry', () => {
     expect(mock).toHaveBeenCalledTimes(2);
   });
 
-  it('does not resend a POST when a redirect target times out under follow', async () => {
+  it('does not retry a request that leaves redirects to fetch', async () => {
     const impl = connectTimeoutsThenJson(1);
     const mock = installFetchMock(impl);
-    const result = await following.fetchPost('items', { id: '1' }, { extraHeaders: {} });
-    const message = !isOk(result) && result.errorMessage;
-    expect(message).toBe(`POST https://api.bank.example/v1/items ${CONNECT_RETRY_REASON}`);
+    const reading = { statusPolicy: {}, responseKind: 'json' } as const;
+    const invoke = makeInvokeCapped(LOWERED_CAP_MS, reading, false);
+    await invoke(START_URL, { method: 'POST' }, { verb: 'POST' });
     expect(mock).toHaveBeenCalledTimes(1);
   });
 
@@ -737,10 +737,10 @@ describe('capped NativeFetchStrategy — redirect policy', () => {
   });
 
   it("lets a call's own policy override the bank default", async () => {
-    const mock = installFetchMock(serveJson);
-    await rejecting.fetchGet('start', { extraHeaders: {}, redirect: 'follow' });
-    const [, init] = mock.mock.calls[0];
-    expect(init).not.toHaveProperty('redirect');
+    const mock = installFetchMock(redirectThenHang);
+    const result = await hopping.fetchGet('start', { extraHeaders: {}, redirect: 'reject' });
+    expect(result).toMatchObject({ errorMessage: `GET ${START_URL} HTTP 302 redirect refused` });
+    expect(mock).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a redirect without a policy', async () => {

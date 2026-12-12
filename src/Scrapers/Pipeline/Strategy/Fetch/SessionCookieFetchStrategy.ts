@@ -1,18 +1,16 @@
 /**
  * Session cookie decorator — one run-scoped, origin-scoped cookie jar in front
  * of a fetch strategy. Every response's Set-Cookie lines feed the jar of the
- * origin that answered: the response's final URL when fetch followed a
- * redirect, else the request URL. Every request sends its origin's jar as one
+ * origin that answered: the response's own URL when the transport reports
+ * one, else the request URL. Every request sends its origin's jar as one
  * `cookie` header, replacing a caller cookie header in any letter case (an
  * empty jar adds nothing), so a cookie never reaches another host.
- * Under a `follow` policy fetch follows redirects
- * itself, so a hop's own Set-Cookie lines never reach the jar; under a manual
- * redirect policy the transport files each hop's lines under the hop URL and
- * asks the decorator (`sessionHeadersFor`) for each hop's Cookie header and
- * `@cookie:` headers, recomputed for the hop URL. Built only for node
- * transports whose bank configuration sets `sessionCookies`. A bank that also
- * sets `cookieDomains` gets the RFC 6265 domain jar
- * instead, and `withCookieSession` hands its port (`ICookieSession`) to the
+ * Under a manual redirect policy the transport files each hop's lines under
+ * the hop URL and asks the decorator (`sessionHeadersFor`) for each hop's
+ * Cookie header and `@cookie:` headers, recomputed for the hop URL. Built
+ * only for node transports whose bank configuration sets `sessionCookies`. A
+ * bank that also sets `cookieDomains` gets the RFC 6265 domain jar instead,
+ * and `withCookieSession` hands its port (`ICookieSession`) to the
  * mediator so login steps can read, set, export, import and clear cookies.
  * The headers each request and hop sends — `@cookie:` sentinels resolved and
  * the cookie header added — come from `SessionCookieHeaders`; a failure there

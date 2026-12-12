@@ -41,12 +41,12 @@ interface IManualRedirect {
 }
 
 /**
- * `reject` fails on any 3xx (the default); `follow` lets fetch follow
- * redirects; `accept` returns a 3xx as the step's answer while still filing
- * its cookies (a WAF handshake); an {@link IManualRedirect} follows only
- * allowed hops.
+ * `reject` fails on any 3xx (the default); `accept` returns a 3xx as the
+ * step's answer while still filing its cookies (a WAF handshake); an
+ * {@link IManualRedirect} follows only allowed hops. Fetch never follows a
+ * redirect itself: it would resend a 307/308 body to any Location.
  */
-type RedirectPolicy = 'follow' | 'reject' | 'accept' | IManualRedirect;
+type RedirectPolicy = 'reject' | 'accept' | IManualRedirect;
 
 /**
  * `json` parses the body (the default); `document` reads it as text and

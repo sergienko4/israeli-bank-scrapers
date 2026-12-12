@@ -70,7 +70,7 @@ function bankWith(redirectPolicy: RedirectPolicy): TransportBlock {
 }
 
 const REJECT = bankWith('reject');
-const FOLLOW = bankWith('follow');
+const ACCEPT = bankWith('accept');
 const BANK_MANUAL = bankWith(MANUAL);
 
 /**
@@ -208,8 +208,8 @@ const BROKEN: readonly IBrokenCase[] = [
   { label: 'manual step, no headless', input: runOf([LANDING], false), message: DEFAULT_MSG },
   { label: 'manual step, no default', input: runOf([LANDING], BANK), message: DEFAULT_MSG },
   {
-    label: 'manual step, follow',
-    input: runOf([LANDING], FOLLOW),
+    label: 'manual step, accept default',
+    input: runOf([LANDING], ACCEPT),
     message: DEFAULT_MSG,
   },
 ];
@@ -232,7 +232,7 @@ const SOUND: readonly ISoundCase[] = [
   },
   { label: 'one hop', input: landingRun({ maxHops: 1 }) },
   { label: 'ten hops', input: landingRun({ maxHops: 10 }) },
-  { label: 'fixed policies, follow default', input: runOf([LOGON], FOLLOW) },
+  { label: 'fixed policies, accept default', input: runOf([LOGON], ACCEPT) },
   { label: 'postAsGet POST step', input: runOf([POST_AS_GET], REJECT) },
 ];
 

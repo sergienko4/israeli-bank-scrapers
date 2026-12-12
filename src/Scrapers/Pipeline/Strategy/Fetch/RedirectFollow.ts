@@ -1,9 +1,9 @@
 /**
- * Redirect follow — sends one request under its redirect policy.
- * `follow` hands the request to fetch untouched; `reject` asks fetch not to
- * follow and refuses any 3xx; a manual policy follows only the hops its
- * status rules allow (see RedirectHopRules: a POST only under `postAsGet`)
- * whose Location resolves to an allowed URL, at most `maxHops` times.
+ * Redirect follow — sends one request under its redirect policy. Fetch never
+ * follows a redirect itself: `reject` refuses any 3xx, `accept` returns it as
+ * the answer, and a manual policy follows only the hops its status rules
+ * allow (see RedirectHopRules: a POST only under `postAsGet`) whose Location
+ * resolves to an allowed URL, at most `maxHops` times.
  * Every hop is a body-less GET through the same transport seam, so each hop
  * keeps the per-request cap. A hop's Set-Cookie lines are filed under the hop
  * URL before the next hop is built. Each hop starts from the previous hop's
@@ -53,20 +53,8 @@ type Sender = (run: IRedirectRun) => Promise<Procedure<IRunEnd>>;
 /** Session headers of a run without a session: no Cookie header on any hop. */
 const NO_SESSION: ISessionHeaders = { owned: ['cookie'], values: {} };
 
-/**
- * Send the request as-is; fetch follows any redirect itself.
- * @param run - The run.
- * @returns The response, or the transport failure.
- */
-async function sendFollow(run: IRedirectRun): Promise<Procedure<IRunEnd>> {
-  const sent = await run.invoke(run.url, run.init, run);
-  if (!isOk(sent)) return sent;
-  return succeed({ response: sent.value, responseUrl: answeredUrl(sent.value, run.url) });
-}
-
 /** Sender per fixed policy. */
-const FIXED_SENDERS: Readonly<Record<'follow' | 'reject' | 'accept', Sender>> = {
-  follow: sendFollow,
+const FIXED_SENDERS: Readonly<Record<'reject' | 'accept', Sender>> = {
   reject: sendReject,
   accept: sendAccept,
 };
