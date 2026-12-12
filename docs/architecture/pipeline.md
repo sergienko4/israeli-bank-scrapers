@@ -179,8 +179,11 @@ The native transport sends every request under a `RedirectPolicy` ([`FetchPolicy
 | Policy                                             | Sends                | On a 3xx                                                                                    |
 | -------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------- |
 | `reject` (the default)                             | `redirect: 'manual'` | fails `Generic` with `"<VERB> <url> HTTP <status> redirect refused"`                        |
+| `accept`                                           | `redirect: 'manual'` | returns it as a 200 carrying its own body and headers (a WAF handshake step)                |
 | `IManualRedirect` `{ maxHops, allow, postAsGet? }` | `redirect: 'manual'` | follows the statuses below itself, up to `maxHops`, only to a target an `allow` rule admits |
 
+`accept` passes a Cloudflare challenge, or a 3xx the status policy names, through
+untouched, so the WAF classifier or the policy decides it.
 `reject` still applies the refused response's `Set-Cookie` updates and calls
 the caller's cookie hook once, under the answering URL, without following the redirect.
 `isRedirectStatus` supplies the shared 3xx boundary for redirect handling
