@@ -593,11 +593,12 @@ describe('capped NativeFetchStrategy — connect timeout retry', () => {
   });
 
   it('does not retry a request that leaves redirects to fetch', async () => {
-    const impl = connectTimeoutsThenJson(1);
+    const impl = connectTimeoutsThenJson(Number.POSITIVE_INFINITY);
     const mock = installFetchMock(impl);
     const reading = { statusPolicy: {}, responseKind: 'json' } as const;
     const invoke = makeInvokeCapped(LOWERED_CAP_MS, reading, false);
-    await invoke(START_URL, { method: 'POST' }, { verb: 'POST' });
+    const result = await invoke(START_URL, { method: 'POST' }, { verb: 'POST' });
+    expect(result).toMatchObject({ errorMessage: `POST ${START_URL} ${CONNECT_RETRY_REASON}` });
     expect(mock).toHaveBeenCalledTimes(1);
   });
 
@@ -746,8 +747,7 @@ describe('capped NativeFetchStrategy — redirect policy', () => {
   it('refuses a redirect without a policy', async () => {
     const mock = installFetchMock(redirectThenHang);
     const result = await plain.fetchPost('start', { id: '1' }, { extraHeaders: {} });
-    const message = !isOk(result) && result.errorMessage;
-    expect(message).toBe(`POST ${START_URL} HTTP 302 redirect refused`);
+    expect(result).toMatchObject({ errorMessage: `POST ${START_URL} HTTP 302 redirect refused` });
     expect(mock.mock.calls[0][1]).toHaveProperty('redirect', 'manual');
   });
 
