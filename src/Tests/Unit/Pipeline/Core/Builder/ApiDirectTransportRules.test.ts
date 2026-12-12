@@ -4,8 +4,8 @@
  *
  * A document step reads no body extracts, outcome or bank-error guard, and carries a marker
  * only when it is a document step; a manual redirect runs only on a GET step,
- * allows at least one URL rule and 1–10 hops, and needs the bank default
- * `reject`. Each broken config fails with its exact
+ * allows at least one URL rule and 1–10 hops, and needs the bank to name
+ * `reject` itself. Each broken config fails with its exact
  * `"<field>: <rule>"` text; the bootstrap / landing / logon steps a
  * session bank runs pass.
  */

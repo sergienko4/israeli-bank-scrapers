@@ -106,7 +106,7 @@ export interface ITransportConfig {
    * and scrape) runs under unless its step names its own `redirect`:
    * `reject` refuses any 3xx. A manual policy belongs on a GET step's
    * `redirect` — an api-direct build refuses it here, and a bank with a
-   * manual step must default to `reject`.
+   * manual step must name `reject` here itself.
    * Default: undefined (`reject`).
    */
   readonly redirectPolicy?: RedirectPolicy;
