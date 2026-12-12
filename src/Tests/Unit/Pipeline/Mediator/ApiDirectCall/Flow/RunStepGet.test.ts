@@ -252,12 +252,16 @@ describe('GET login step over the headless native transport', () => {
     expect(result).toMatchObject({ success: false, errorMessage: 'bind body not utf-8' });
   });
 
-  it('leaves redirects to fetch when the step names no policy', async (): Promise<void> => {
-    const fake = installFetch();
+  it('refuses a redirect when the step names no policy', async (): Promise<void> => {
+    const fake = installRedirect();
     const bus = makeNativeMediator();
-    await runStep({ step: POST_STEP, bus, scope: makeScope(), companyId: HINT });
+    const result = await runStep({ step: POST_STEP, bus, scope: makeScope(), companyId: HINT });
     const call = onlyCall(fake);
-    expect(call.init).not.toHaveProperty('redirect');
+    expect(call.init).toMatchObject({ method: 'POST', redirect: 'manual' });
+    expect(result).toMatchObject({
+      success: false,
+      errorMessage: 'login HTTP 302 redirect refused',
+    });
   });
 
   it('still sends a POST step as JSON', async (): Promise<void> => {
