@@ -241,13 +241,16 @@ A default (`kind` omitted) warm start stores one raw carry value — a login
 hash, a device key or a JWT. `provider` and `accountFields` opt into a `v1.`
 envelope; both are declared together, and `Flow/Lifecycle/TokenStrategyFromConfig.raw.ts`
 opens it. `encodeRawCarry` in `Flow/WarmRawCarry.ts` encodes `v1.` plus
-unpadded base64url over `{p, a, n?, v}`: the provider tag, the account tag,
-a per-token nonce when a key is supplied and the raw value. The tag is keyed
-by the caller's password or the bank's `accountTagKey`; without either it is
-the legacy unkeyed digest and no `n` is written. `unwrapWarmValue` in
-`Flow/Lifecycle/FlowInitCarry.warm.ts` applies the same rules to the PayBox
-`pl.uId` bootstrap. `decodeRawCarry` checks an account to bind, size, prefix,
-canonical base64url, JSON, shape, provider, account and a non-empty value,
+unpadded base64url over `{p, a, n?, k?, v}`: the provider tag, the account
+tag, the per-token nonce and scrypt cost when a key is supplied, and the raw
+value. The tag is keyed by the caller's password or the bank's
+`accountTagKey`; without either it is the legacy unkeyed digest and neither
+`n` nor `k` is written. A `jwt-claim` seed whose `from` is the warm start's
+`credsField`, such as PayBox's `pl.uId`, reads the JWT from the carry slot
+the restore filled, so the token is opened once; a cold start or a refused
+token leaves that slot empty. `decodeRawCarry` checks an account to bind,
+size, prefix, canonical base64url, JSON, shape (no field beyond those five),
+provider, account and a non-empty value,
 refusing with a reason from `WARM_RAW_CARRY_REJECTIONS` and never a value.
 It takes an `IRawCarryExpectation`; `isRawCarryToken` distinguishes the
 envelope from the legacy raw form. A token without the `v1.` prefix is the
@@ -268,13 +271,14 @@ bound (including a bound raw carry, so an empty export clears the previous
 token), and `warmCarryField` returns the carry slot, or `''` when there is
 none to seed.
 `encodeWarmJar` in `Flow/WarmCookieJar.ts` encodes a `StoredJar` as `v1.` plus
-unpadded base64url over the JSON `{p, a, n?, c}`: the provider tag, the first
-16 hex characters of an HMAC-SHA256 over the trimmed account, a fresh
-per-token nonce `n` when a key is supplied, and the cookies in creation
-order. The HMAC key is derived from the caller's password (or the bank's
-`accountTagKey` fallback) with scrypt and `n`, so two keyed tokens for one
-account carry different tags; never the account itself. A token without a
-key keeps the legacy unkeyed tag and writes no `n`. `accountTagKeyOf` in
+unpadded base64url over the JSON `{p, a, n?, k?, c}`: the provider tag, the
+first 16 hex characters of an HMAC-SHA256 over the trimmed account, a fresh
+per-token nonce `n` and the scrypt cost `k` when a key is supplied, and the
+cookies in creation order. The HMAC key is derived from the caller's password
+(or the bank's `accountTagKey` fallback) with scrypt and `n`, so two keyed
+tokens for one account carry different tags; never the account itself. A
+token without a key keeps the legacy unkeyed tag and writes neither `n` nor
+`k`. `accountTagKeyOf` in
 `Flow/Lifecycle/TokenStrategyFromConfig.shared.ts` selects that key. Only the cookie's own fields
 travel. `decodeWarmJar` opens it, refusing with a reason from
 `WARM_JAR_REJECTIONS` and never a value; it accepts the keyed tag or the
@@ -314,18 +318,29 @@ creds fields the token is bound to, in order), `slots`, `maxTokenChars`,
 `cookies` and `coldFallback`. `carryBundleWarmOf` (`Flow/WarmStartKind.ts`) returns the config or
 `false`.
 `encodeWarmBundle` in `Flow/WarmCarryBundle.ts` encodes `v1.` plus unpadded
-base64url over the JSON `{p, a, s, c?}`: the provider tag, the first 16 hex
-characters of an HMAC-SHA256 over the JSON array of trimmed account values,
-a per-token nonce `n` when a key is supplied, the kept slots, and — only when
-the config keeps the jar — the cookies. The HMAC key is derived from the
-caller's password (or the bank's `accountTagKey` fallback) with scrypt and
-`n`; the values themselves are never stored. Without a key the tag is the
-legacy unkeyed digest and no `n` is written. `decodeWarmBundle` checks in order — an account to bind, size,
+base64url over the JSON `{p, a, n?, k?, s, c?}`: the provider tag, the first
+16 hex characters of an HMAC-SHA256 over the JSON array of trimmed account
+values, a per-token nonce `n` and the scrypt cost `k` when a key is supplied,
+the kept slots, and — only when the config keeps the jar — the cookies. The
+HMAC key is derived from the caller's password (or the bank's
+`accountTagKey` fallback) with scrypt and `n`; the values themselves are
+never stored. Without a key the tag is the legacy unkeyed digest and neither
+`n` nor `k` is written. `decodeWarmBundle` checks in order — an account to bind, size,
 prefix, canonical base64url, JSON, shape, provider, account, slots (exactly
 the config's, each non-empty text), then the jar (present exactly when the
 config keeps it, each cookie well-typed) — and refuses with a reason from
 `WARM_BUNDLE_REJECTIONS`, never a value. Every account value must be
-non-blank (`unbound`). `decodeWarmBundle` returns an `IWarmBundle`: the `BundleCarry` slots and the jar, or `false` when the config keeps none. The parts the codecs share live in `Flow/WarmTokenParts.ts`: `WARM_TOKEN_PREFIX`, `randomSalt` (the per-token nonce), `identityTag` (the 16-hex keyed HMAC or legacy SHA-256 tag), `accountsJson` (the normalized account array), `tagFields` (the `a` tag and, only when keyed, the `n` nonce), `identityMatches` (which also accepts a stored legacy tag when the token has no nonce), `accountsTag`/`accountsMatch` for an ordered account array, `wrapJsonText` and `parseJsonBody` for the body, `isRecordValue`, `isListValue`, `isStoredCookie` and `projectCookie` for the shape and cookies, and `textAt` for a slot's text. A stored legacy tag still opens, so tokens minted before keying keep working.
+non-blank (`unbound`). `decodeWarmBundle` returns an `IWarmBundle`: the `BundleCarry` slots and the jar, or `false` when the config keeps none. The parts the codecs share live in `Flow/WarmTokenParts.ts`: `WARM_TOKEN_PREFIX`, `accountsJson` (the normalized account array), `tagFields` (the `a` tag — a 16-hex keyed HMAC, or a SHA-256 digest when no key is supplied — and, only when keyed, the `n` nonce and `k` cost), `hasTagFields` (the tag fields' shape and the cost allowlist), `identityMatches` (which also accepts a stored legacy tag when the token has no nonce), `accountsMatch` for an ordered account array, `wrapJsonText` and `parseJsonBody` for the body, `isRecordValue`, `isListValue`, `isStoredCookie` and `projectCookie` for the shape and cookies, and `textAt` for a slot's text. A stored legacy tag still opens, so tokens minted before keying keep working.
+
+A keyed tag is a password verifier: whoever holds the token can test password
+guesses against it offline. Each check therefore costs one scrypt derivation
+at N = 2^17, r = 8, p = 1 — about 128 MiB and, on current hardware, roughly
+half a second, run off the event loop. A keyed token records that cost as
+`k: 17`. `hasTagFields` refuses any other `k`, a `k` without a nonce and an
+`n` that is not text before a derivation runs, so a crafted token cannot
+choose the memory a check spends. A keyed token with no `k`, minted before the
+cost was recorded, is checked at 2^14 and replaced at 2^17 on the next
+publish.
 
 Each kind's ops take an `IWarmRunArgs` (config, bus and creds) and restore a `WarmCarry` starting carry: `restoreJar` and `exportJar` (`TokenStrategyFromConfig.jar.ts`), and `restoreBundle` and `exportBundle` (`TokenStrategyFromConfig.bundle.ts`). Both skip a token through `skipWarmRestore` and publish through `publishWithin`, which applies `maxTokenChars`. The build rules read either bound kind through `boundWarmOf`, which returns a `BoundWarmStart` (a cookie-jar or carry-bundle config) or `false`, and check cookie domains through `hasCookieDomains` (`Core/Builder/ApiDirectRuleInput.ts`).
 

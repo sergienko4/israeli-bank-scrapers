@@ -48,6 +48,10 @@ generic `enrichCredentials` hook. Before the first phase, the provider:
 4. injects the seed and the signature into the credential bag, so the flow
    seeds carry and the carry-bundle export keeps the seed.
 
+If the provider throws or rejects — scrypt failing to get its memory, say —
+the run stops before any request with a `GENERIC` failure,
+`credential enrichment threw: <class>`, that names only the error class.
+
 The bank config carries only data. The `deviceIdentity` contract lives in
 `ConfigContracts/DeviceIdentityTypes.ts`; the implementation is under
 `Mediator/ApiDirectCall/DeviceIdentity/`:

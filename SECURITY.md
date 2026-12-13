@@ -68,11 +68,12 @@ are listed, with the verified upstream license of each, in the
 
 The library speaks each bank's own mobile or web protocol, so some of that
 protocol's cryptography and application identifiers ship in the source. Each
-use below is deliberate and documented at its call site. The library never
-stores or hashes a consumer password, and this material is never used to
-decide whether a scrape result is trustworthy. A bank's own envelope may
-encrypt a password field for that request; that is wire encoding the protocol
-requires, not password storage and not a replacement for TLS.
+use below is deliberate and documented at its call site. Apart from the
+warm-start token's account tag ([below](#warm-start-token-account-tag)), the
+library never stores or hashes a consumer password, and this material is
+never used to decide whether a scrape result is trustworthy. A bank's own
+envelope may encrypt a password field for that request; that is wire encoding
+the protocol requires, not password storage and not a replacement for TLS.
 
 ### OneZero client certificate
 
@@ -112,3 +113,19 @@ from the account's `phoneNumber` as a stable 16-character prefix of its SHA-256
 digest, so two accounts no longer present the same captured device identifier.
 The value is an identifier, not a secrecy control: phone numbers are
 low-entropy, and the fingerprint travels to the bank during login.
+
+## Warm-start token account tag
+
+A warm-start token (`persistentOtpToken`, passed back as `otpLongTermToken`)
+carries an account tag, so it opens only for the account that published it.
+With a password, or a bank-configured fallback key, the tag is an HMAC-SHA256
+under a key that scrypt derives from that password and a fresh per-token
+nonce. The tag is therefore a password verifier: whoever holds a token can
+test password guesses against it offline. Each guess costs one scrypt
+derivation at N = 2^17, r = 8, p = 1, about 128 MiB of memory and, on current
+hardware, roughly half a second. The token records its cost; a token naming
+any other cost is refused before a derivation runs, and a keyed token minted
+before the cost was recorded is checked at 2^14 until it is replaced.
+
+Treat warm-start tokens as secrets: they also carry session material, such as
+cookies or a device key, that resumes a login without SMS.
