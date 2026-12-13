@@ -14,7 +14,6 @@ import type {
   ScraperOptions,
 } from '../../Base/Interface.js';
 import type { VoidResult } from '../../Base/Interfaces/CallbackTypes.js';
-import { errorNameOf } from '../Types/ErrorUtils.js';
 import { fail, isOk, type Procedure, succeed, toLegacy } from '../Types/Procedure.js';
 import validateBoundary from './BoundaryValidation.js';
 import normalizeCredentials from './CredentialAliases.js';
@@ -47,48 +46,6 @@ function snapshotOptions(options: ScraperOptions): ScraperOptions {
   } catch {
     return { ...options, signal };
   }
-}
-
-/**
- * Let the bank fill credentials it can derive itself, when it declares a hook.
- * @param descriptor - Built pipeline descriptor.
- * @param credentials - Normalized caller credentials.
- * @returns The enriched credentials, or the hook's failure.
- */
-async function enrichedCredentials(
-  descriptor: IPipelineDescriptor,
-  credentials: ScraperCredentials,
-): Promise<Procedure<ScraperCredentials>> {
-  if (descriptor.enrichCredentials === undefined) return succeed(credentials);
-  return descriptor.enrichCredentials(credentials);
-}
-
-/**
- * Turn a throw or rejection from the enrichment hook into a typed failure
- * naming only the error class: the hook reads credentials, so its message
- * never reaches the result.
- * @param error - The caught value.
- * @returns A `Generic` failure naming the error class.
- */
-function enrichmentThrew(error: unknown): Procedure<ScraperCredentials> {
-  const errorName = errorNameOf(error);
-  return fail(ScraperErrorTypes.Generic, `credential enrichment threw: ${errorName}`);
-}
-
-/**
- * Enrich credentials, then run the descriptor. A hook that throws or rejects
- * — scrypt failing to get its memory, say — stops the run before a request.
- * @param descriptor - Built pipeline descriptor.
- * @param credentials - Normalized caller credentials.
- * @returns Legacy scrape result.
- */
-async function runEnriched(
-  descriptor: IPipelineDescriptor,
-  credentials: ScraperCredentials,
-): Promise<IScraperScrapingResult> {
-  const enriched = await enrichedCredentials(descriptor, credentials).catch(enrichmentThrew);
-  if (!isOk(enriched)) return toLegacy(enriched);
-  return executePipeline(descriptor, enriched.value);
 }
 
 /** IScraper adapter — wraps pipeline execution for backward compatibility. */
@@ -143,12 +100,6 @@ function refuseNonObject(credentials: unknown): IScraperScrapingResult | false {
 }
 
 /**
- * Validate the public boundary, then enrich and run the descriptor.
- * @param descriptor - Built pipeline descriptor.
- * @param credentials - User bank credentials.
- * @returns Legacy scrape result.
- */
-/**
  * Normalize aliases, then validate the boundary.
  * @param descriptor - Built pipeline descriptor.
  * @param credentials - User bank credentials.
@@ -165,7 +116,8 @@ function normalizedWithBoundary(
 }
 
 /**
- * Validate the public boundary, then enrich and run the descriptor.
+ * Validate the public boundary, then run the descriptor; the executor enriches
+ * the credentials inside the run.
  * @param descriptor - Built pipeline descriptor.
  * @param credentials - User bank credentials.
  * @returns Legacy scrape result.
@@ -178,7 +130,7 @@ async function runDescriptor(
   if (refused !== false) return refused;
   const ready = normalizedWithBoundary(descriptor, credentials);
   if (!isOk(ready)) return toLegacy(ready);
-  return runEnriched(descriptor, ready.value);
+  return executePipeline(descriptor, ready.value);
 }
 
 export default PipelineScraper;

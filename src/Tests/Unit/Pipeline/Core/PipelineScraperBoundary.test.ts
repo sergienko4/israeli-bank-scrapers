@@ -1,19 +1,27 @@
 /**
  * Boundary validation through the public scraper: invalid options and
- * credentials fail before the enricher or a bank request, and an enricher
- * that throws fails the run without its text.
+ * credentials fail before the enricher or a bank request, an enricher that
+ * throws fails the run without its text, and the run's signal and deadline
+ * bound the enricher.
  */
+
+import { once } from 'node:events';
 
 import { jest } from '@jest/globals';
 
 import { CompanyTypes } from '../../../../Definitions.js';
 import { ScraperErrorTypes } from '../../../../Scrapers/Base/ErrorTypes.js';
-import type { ScraperCredentials, ScraperOptions } from '../../../../Scrapers/Base/Interface.js';
+import type {
+  IScraperScrapingResult,
+  ScraperCredentials,
+  ScraperOptions,
+} from '../../../../Scrapers/Base/Interface.js';
 import ScraperError from '../../../../Scrapers/Base/ScraperError.js';
 import type { IPipelineDescriptor } from '../../../../Scrapers/Pipeline/Core/PipelineDescriptor.js';
 import PipelineScraper from '../../../../Scrapers/Pipeline/Core/PipelineScraper.js';
 import { MAX_ENCODED_CHARS } from '../../../../Scrapers/Pipeline/Mediator/ApiDirectCall/PersistentAuthEnvelope.js';
-import { type Procedure, succeed } from '../../../../Scrapers/Pipeline/Types/Procedure.js';
+import { fail, type Procedure, succeed } from '../../../../Scrapers/Pipeline/Types/Procedure.js';
+import { currentAbortSignal } from '../../../../Scrapers/Pipeline/Types/RunScope.js';
 import createScraper from '../../../../Scrapers/Registry/Factory.js';
 import { makeJwtExpiringInWithClaims } from '../../../Helpers/Jwt.js';
 import { makeStoredState } from '../Mediator/ApiDirectCall/Flow/DurableAuthFixtures.js';
@@ -23,8 +31,18 @@ const ALL_BANKS = Object.values(CompanyTypes);
 /** Text a failing enrichment hook carries; it must never reach the result. */
 const HOOK_TEXT = 'hook text that must not surface';
 
+/** The result of a run whose signal aborted. */
+const ABORTED = {
+  success: false,
+  errorType: ScraperErrorTypes.Timeout,
+  errorMessage: 'scrape aborted',
+} as const;
+
 /** What an enrichment hook resolves to. */
 type EnrichResult = Promise<Procedure<ScraperCredentials>>;
+
+/** An enrichment hook. */
+type EnrichHook = (credentials: ScraperCredentials) => EnrichResult;
 
 /**
  * Throw synchronously, as a hook not written as `async` might.
@@ -33,6 +51,30 @@ type EnrichResult = Promise<Procedure<ScraperCredentials>>;
  */
 function failSync(text: string): never {
   throw new ScraperError(text);
+}
+
+/**
+ * Hook that settles only once the run signal it sees has fired. Outside a run
+ * there is no signal, so it settles at once.
+ * @param credentials - Caller credentials.
+ * @returns The credentials unchanged.
+ */
+async function untilRunAborts(credentials: ScraperCredentials): EnrichResult {
+  const signal = currentAbortSignal();
+  if (signal !== false && !signal.aborted) await once(signal, 'abort');
+  return succeed(credentials);
+}
+
+/**
+ * Scrape once through a phaseless descriptor that declares the given hook.
+ * @param opts - Scraper options.
+ * @param enrich - Enrichment hook.
+ * @returns The scrape result.
+ */
+function scrapeWith(opts: ScraperOptions, enrich: EnrichHook): Promise<IScraperScrapingResult> {
+  const descriptor: IPipelineDescriptor = { options: opts, phases: [], enrichCredentials: enrich };
+  const scraper = new PipelineScraper(opts, () => succeed(descriptor));
+  return scraper.scrape({ username: 'u', password: 'p' });
 }
 
 /**
@@ -168,19 +210,43 @@ describe('PipelineScraper boundary', () => {
     ['throws', (): EnrichResult => failSync(HOOK_TEXT), 'ScraperError'],
   ] as const)('fails by error class when enrichment %s', async (_label, enrich, errorName) => {
     const opts = options(CompanyTypes.Leumi);
-    const descriptor: IPipelineDescriptor = {
-      options: opts,
-      phases: [],
-      enrichCredentials: enrich,
-    };
-    const scraper = new PipelineScraper(opts, () => succeed(descriptor));
-    const result = await scraper.scrape({ username: 'u', password: 'p' });
+    const result = await scrapeWith(opts, enrich);
     expect(result).toMatchObject({
       success: false,
       errorType: ScraperErrorTypes.Generic,
       errorMessage: `credential enrichment threw: ${errorName}`,
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('never starts enrichment for an already aborted run', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const opts = options(CompanyTypes.Leumi, { signal: controller.signal });
+    const enrich = jest.fn((credentials: ScraperCredentials) => {
+      const enriched = succeed(credentials);
+      return Promise.resolve(enriched);
+    });
+    const result = await scrapeWith(opts, enrich);
+    expect(result).toMatchObject(ABORTED);
+    expect(enrich).not.toHaveBeenCalled();
+  });
+
+  it('reports the abort that fires while enrichment runs over its outcome', async () => {
+    const controller = new AbortController();
+    const opts = options(CompanyTypes.Leumi, { signal: controller.signal });
+    const result = await scrapeWith(opts, (): EnrichResult => {
+      controller.abort();
+      const failure = fail(ScraperErrorTypes.Generic, HOOK_TEXT);
+      return Promise.resolve(failure);
+    });
+    expect(result).toMatchObject(ABORTED);
+  });
+
+  it('counts enrichment against the run deadline', async () => {
+    const opts = options(CompanyTypes.Leumi, { deadlineMs: 5 });
+    const result = await scrapeWith(opts, untilRunAborts);
+    expect(result).toMatchObject(ABORTED);
   });
 
   it('validates and executes a snapshot of the caller options', async () => {

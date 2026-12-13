@@ -25,6 +25,12 @@ send an SMS OTP. `failedPhase` applies the same precedence when a phase fails or
 throws after cancellation, so the abort verdict is never replaced by the
 phase's own error.
 
+Credential enrichment runs inside the same run, before the first phase, so the
+deadline counts it. `enrichInRun` calls `abortRefusal`, the reducer's check,
+before the bank's hook and again after it: an aborted run never starts the hook,
+and an abort that fires while it runs wins over the hook's outcome. A key
+derivation in progress cannot be interrupted, so the run stops once it settles.
+
 ## Both transports
 
 The capped native transport (`CappedBody.requestSignal`) and the node:https

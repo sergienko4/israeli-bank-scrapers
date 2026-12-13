@@ -1,5 +1,7 @@
+import { jest } from '@jest/globals';
+
 import { ScraperErrorTypes } from '../../../../Scrapers/Base/ErrorTypes.js';
-import type { ScraperOptions } from '../../../../Scrapers/Base/Interface.js';
+import type { ScraperCredentials, ScraperOptions } from '../../../../Scrapers/Base/Interface.js';
 import ScraperError from '../../../../Scrapers/Base/ScraperError.js';
 import executePipeline from '../../../../Scrapers/Pipeline/Core/Executor/PipelineExecutor.js';
 import type { IPipelineDescriptor } from '../../../../Scrapers/Pipeline/Core/PipelineDescriptor.js';
@@ -240,9 +242,9 @@ describe('PipelineExecutor/returns-promise', () => {
   });
 });
 
-// ── registerOrFail ───────────────────────────────────────
+// ── unknownBankRefusal ───────────────────────────────────
 
-describe('PipelineExecutor/registerOrFail', () => {
+describe('PipelineExecutor/unknownBankRefusal', () => {
   it('returns a typed failure when companyId is not a known TraceConfig slug', async () => {
     const badOptions = { companyId: 'not-a-real-bank', startDate: new Date('2024-01-01') };
     const descriptor: IPipelineDescriptor = {
@@ -255,6 +257,25 @@ describe('PipelineExecutor/registerOrFail', () => {
       errorType: ScraperErrorTypes.Generic,
     });
     expect(result.errorMessage).toMatch(/No run without bank/);
+  });
+
+  it.each([
+    ['a live', new AbortController().signal],
+    ['an aborted', AbortSignal.abort()],
+  ])('refuses an unknown bank with %s signal before enrichment', async (_label, signal) => {
+    const enrich = jest.fn((credentials: ScraperCredentials) => {
+      const enriched = succeed(credentials);
+      return Promise.resolve(enriched);
+    });
+    const badOptions = { companyId: 'not-a-real-bank', startDate: new Date('2024-01-01'), signal };
+    const descriptor: IPipelineDescriptor = {
+      options: badOptions as unknown as ScraperOptions,
+      phases: [],
+      enrichCredentials: enrich,
+    };
+    const result = await executePipeline(descriptor, MOCK_CREDENTIALS);
+    expect(result.errorMessage).toMatch(/No run without bank/);
+    expect(enrich).not.toHaveBeenCalled();
   });
 });
 

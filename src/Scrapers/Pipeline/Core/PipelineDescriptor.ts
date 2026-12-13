@@ -23,8 +23,9 @@ interface IPipelineDescriptor {
   /**
    * Optional bank hook that fills credentials it can derive itself — a
    * device signature generated per host, for example. Runs once per scrape
-   * before any phase, and a failure stops the run before a request; a throw
-   * or rejection is a `Generic` failure naming only the error class.
+   * inside the run, before any phase, so the caller's signal and the deadline
+   * bound it. A failure stops the run before a request; a throw or rejection
+   * is a `Generic` failure naming only the error class.
    */
   readonly enrichCredentials?: (
     credentials: ScraperCredentials,

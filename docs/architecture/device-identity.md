@@ -51,6 +51,8 @@ generic `enrichCredentials` hook. Before the first phase, the provider:
 If the provider throws or rejects — scrypt failing to get its memory, say —
 the run stops before any request with a `GENERIC` failure,
 `credential enrichment threw: <class>`, that names only the error class.
+The hook runs inside the run, so the caller's `signal` and `deadlineMs` bound
+it: an aborted run never starts it (see [cancellation](cancellation.md)).
 
 The bank config carries only data. The `deviceIdentity` contract lives in
 `ConfigContracts/DeviceIdentityTypes.ts`; the implementation is under

@@ -6,7 +6,7 @@ import { setActivePhase, setActiveStage } from '../../Types/ActiveState.js';
 import { toErrorMessage } from '../../Types/ErrorUtils.js';
 import type PhaseName from '../../Types/Phase.js';
 import type { IPipelineContext } from '../../Types/PipelineContext.js';
-import type { Procedure } from '../../Types/Procedure.js';
+import type { IProcedureFailure, Procedure } from '../../Types/Procedure.js';
 import { fail, isOk, succeed } from '../../Types/Procedure.js';
 import { currentAbortSignal } from '../../Types/RunScope.js';
 import { buildPhaseIndex, traceResult, traceStart } from '../PipelineTraceService.js';
@@ -104,10 +104,10 @@ async function executeTracedPhase(
 }
 
 /**
- * Refuse to start another phase once the run's signal has aborted.
+ * Refuse to start another step once the run's signal has aborted.
  * @returns The abort failure, or false to continue.
  */
-function abortRefusal(): Procedure<IPipelineContext> | false {
+function abortRefusal(): IProcedureFailure | false {
   const signal = currentAbortSignal();
   if (signal === false || !signal.aborted) return false;
   return fail(ScraperErrorTypes.Timeout, 'scrape aborted');
@@ -170,4 +170,4 @@ function wrapError(error: Error): Procedure<IPipelineContext> {
   return fail(ScraperErrorTypes.Generic, message);
 }
 
-export { failedPhase, reducePhases, wrapError };
+export { abortRefusal, failedPhase, reducePhases, wrapError };
