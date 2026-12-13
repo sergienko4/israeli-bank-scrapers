@@ -1,7 +1,7 @@
 /**
  * Can the overlap collapse silently lose a real transaction?
  *
- * <p>`dropOverlap` reconciles the re-asked boundary day by multiset difference
+ * <p>`trackOverlap` reconciles the re-asked boundary day by multiset difference
  * on the serialized row. Its header concedes two genuinely distinct rows can
  * serialize identically and argues safety from the re-ask carrying *both*
  * copies. A reviewer proposed a hole: if the re-ask carries only one copy of a
@@ -314,7 +314,7 @@ const TIED_DAY = '2026-03-05';
 /** How many identical coffees the provider actually holds on {@link TIED_DAY}. */
 const TIED_COPIES = 2;
 
-describe('dropOverlap/identical rows across a re-asked day', () => {
+describe('trackOverlap/identical rows across a re-asked day', () => {
   /**
    * The property that actually matters. A walk may legitimately come back with
    * one coffee — a cap can stop it before the second is reachable — but it may

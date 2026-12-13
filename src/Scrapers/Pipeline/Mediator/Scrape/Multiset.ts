@@ -10,6 +10,16 @@
  */
 
 /**
+ * Count one more copy of an identity.
+ * @param counts - Identity to copy count, extended in place.
+ * @param key - The identity seen again.
+ * @returns The same counts.
+ */
+export function countCopy(counts: Map<string, number>, key: string): Map<string, number> {
+  return counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+
+/**
  * Count copies of each identity in a row collection.
  *
  * @param items - Rows to count.
@@ -22,7 +32,7 @@ export function tallyBy<T>(
 ): Map<string, number> {
   const counts = new Map<string, number>();
   const keys = items.map(keyOf).filter((key): key is string => key !== false);
-  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+  for (const key of keys) countCopy(counts, key);
   return counts;
 }
 

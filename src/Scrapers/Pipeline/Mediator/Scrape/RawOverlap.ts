@@ -48,19 +48,9 @@
  */
 
 import { getDebug } from '../../Logging/Debug.js';
-import { tallyBy } from './Multiset.js';
+import { countCopy } from './Multiset.js';
 
 const LOG = getDebug(import.meta.url);
-
-/** Inputs for one overlap collapse. */
-interface IOverlapArgs {
-  /** Rows already held for this account. */
-  readonly collected: readonly object[];
-  /** Rows the newest request returned. */
-  readonly incoming: readonly object[];
-  /** Bank + step identity for the log line. Never contains row content. */
-  readonly label: string;
-}
 
 /** Outcome of one collapse. Counts only — never row content. */
 interface IOverlapResult {
@@ -68,6 +58,26 @@ interface IOverlapResult {
   readonly kept: readonly object[];
   /** How many incoming rows were re-served. */
   readonly dropped: number;
+}
+
+/**
+ * Collapse one reply against every row its walk holds so far.
+ *
+ * <p>Stateful: it counts each held row once, as the walk's held rows grow. Build
+ * one per walk, pass that walk's held rows on every call, and only ever append
+ * to them between calls.
+ */
+export type OverlapCollapse = (
+  held: readonly object[],
+  incoming: readonly object[],
+) => IOverlapResult;
+
+/** The held copies one reply may spend. */
+interface IBudget {
+  /** Copies of each identity the walk holds. Never spent. */
+  readonly held: ReadonlyMap<string, number>;
+  /** What this reply has left of each identity it has matched so far. */
+  readonly left: Map<string, number>;
 }
 
 /**
@@ -109,49 +119,82 @@ function keyOf(row: object): string {
 }
 
 /**
- * Count how many copies of each row are already held.
- * @param rows - Rows already collected.
- * @returns Row identity to remaining copy count.
+ * Count the held rows appended since the last reply, each exactly once.
+ * @param copies - Held identity to copy count, extended in place.
+ * @param held - Every row the walk holds, oldest first.
+ * @param counted - How many leading held rows `copies` already covers.
+ * @returns How many held rows `copies` now covers.
  */
-function tally(rows: readonly object[]): Map<string, number> {
-  return tallyBy(rows, keyOf);
+function countNewlyHeld(
+  copies: Map<string, number>,
+  held: readonly object[],
+  counted: number,
+): number {
+  const appended = held.slice(counted).map(keyOf);
+  for (const key of appended) countCopy(copies, key);
+  return held.length;
 }
 
 /**
  * Whether one incoming row is fresh, spending a held copy when it is not.
  * @param row - One incoming row.
- * @param budget - Remaining copies held, decremented on a match.
- * @returns True when the row was not already held.
+ * @param budget - Held copies, and what this reply has left of them.
+ * @returns True when no unspent held copy matches the row.
  */
-function keepRow(row: object, budget: Map<string, number>): boolean {
+function keepRow(row: object, budget: IBudget): boolean {
   const key = keyOf(row);
-  const held = budget.get(key) ?? 0;
-  if (held === 0) return true;
-  budget.set(key, held - 1);
+  const left = budget.left.get(key) ?? budget.held.get(key) ?? 0;
+  if (left === 0) return true;
+  budget.left.set(key, left - 1);
   return false;
 }
 
 /**
  * Drop incoming rows already held, one copy at a time.
- * @param incoming - Rows the newest request returned.
- * @param budget - Remaining copies held, consumed as matches are found.
+ * @param incoming - Rows the newest reply returned.
+ * @param held - Copies of each identity the walk holds.
  * @returns Rows not already held.
  */
-function selectFresh(incoming: readonly object[], budget: Map<string, number>): readonly object[] {
+function selectFresh(
+  incoming: readonly object[],
+  held: ReadonlyMap<string, number>,
+): readonly object[] {
+  const budget: IBudget = { held, left: new Map() };
   return incoming.filter((row): boolean => keepRow(row, budget));
 }
 
 /**
- * Remove from `incoming` the rows already held in `collected`.
- *
- * @param args - Rows held, rows just returned, and log identity.
+ * Log one collapse's counts and package its result.
+ * @param label - Bank + step identity. Never contains row content.
+ * @param served - How many rows the reply carried.
+ * @param kept - The reply's fresh rows.
  * @returns The fresh rows plus how many were re-served.
  */
-export default function dropOverlap(args: IOverlapArgs): IOverlapResult {
-  const budget = tally(args.collected);
-  const kept = selectFresh(args.incoming, budget);
-  const dropped = args.incoming.length - kept.length;
+function reported(label: string, served: number, kept: readonly object[]): IOverlapResult {
+  const dropped = served - kept.length;
   const counts = `dropped=${String(dropped)} kept=${String(kept.length)}`;
-  LOG.debug({ message: `overlap ${args.label}: ${counts}` });
+  LOG.debug({ message: `overlap ${label}: ${counts}` });
   return { kept, dropped };
+}
+
+/**
+ * Start tracking one walk's held rows, to drop what each reply re-serves.
+ *
+ * <p>Every reply spends from the full count of held copies, so a held row
+ * absorbs its re-served copy on every reply, not just the first. Counting only
+ * the rows appended since the last reply keeps the walk's cost linear in the
+ * rows it holds; re-counting everything held on every reply grew with the
+ * square of the walk.
+ *
+ * @param label - Bank + step identity for the log line. Never row content.
+ * @returns The walk's collapse.
+ */
+export function trackOverlap(label: string): OverlapCollapse {
+  const copies = new Map<string, number>();
+  let counted = 0;
+  return (held, incoming): IOverlapResult => {
+    counted = countNewlyHeld(copies, held, counted);
+    const kept = selectFresh(incoming, copies);
+    return reported(label, incoming.length, kept);
+  };
 }

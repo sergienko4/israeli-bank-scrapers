@@ -24,7 +24,8 @@ import type { IWindowResult } from '../../Mediator/Scrape/CoverageAudit/WindowCo
 import { assessWindowCoverage } from '../../Mediator/Scrape/CoverageAudit/WindowCoverage.js';
 import type { PageMerge } from '../../Mediator/Scrape/OverlapMerge.js';
 import { buildOverlapMerge } from '../../Mediator/Scrape/OverlapMerge.js';
-import dropOverlap from '../../Mediator/Scrape/RawOverlap.js';
+import type { OverlapCollapse } from '../../Mediator/Scrape/RawOverlap.js';
+import { trackOverlap } from '../../Mediator/Scrape/RawOverlap.js';
 import type { IBackfillPlan } from '../../Mediator/Scrape/WindowBackfill.js';
 import { planBackfill } from '../../Mediator/Scrape/WindowBackfill.js';
 import type { IPaginatedWalk, PaginationTermination } from '../../Strategy/Fetch/Pagination.js';
@@ -59,6 +60,13 @@ export interface IWalkState {
    * masked a `cursorRepeat` a later round went on to prove.
    */
   readonly termination: PaginationTermination;
+  /**
+   * Drops the rows each round's reply re-serves of those held.
+   *
+   * <p>Carried from round to round so each held row is counted once per walk,
+   * not once per round.
+   */
+  readonly overlap: OverlapCollapse;
 }
 
 /** One round of the walk: what the rows prove, and what to do next. */
@@ -84,6 +92,16 @@ interface IRound {
  */
 function labelOf<TAcct, TCursor>(a: IAcctCtx<TAcct, TCursor>): string {
   return `${a.ctx.companyId}/txns`;
+}
+
+/**
+ * Start the overlap collapse one account's walk carries across its rounds.
+ * @param a - Per-account context.
+ * @returns A collapse that logs under the walk's identity.
+ */
+export function trackAccountOverlap<TAcct, TCursor>(a: IAcctCtx<TAcct, TCursor>): OverlapCollapse {
+  const label = labelOf(a);
+  return trackOverlap(label);
 }
 
 /**
@@ -163,20 +181,15 @@ export function validateRequestPlan<TAcct, TCursor>(a: IAcctCtx<TAcct, TCursor>)
 
 /**
  * Fold one narrowed response's fresh rows into the walk state.
- * @param a - Per-account context.
  * @param state - Rows held, plus the bound the response was asked under.
  * @param page - The response's page.
  * @returns The extended state.
  */
-function extendedState<TAcct, TCursor>(
-  a: IAcctCtx<TAcct, TCursor>,
-  state: IWalkState,
-  page: IPaginatedWalk<object>,
-): Procedure<IWalkState> {
-  const fresh = dropOverlap({ collected: state.rows, incoming: page.items, label: labelOf(a) });
+function extendedState(state: IWalkState, page: IPaginatedWalk<object>): Procedure<IWalkState> {
+  const fresh = state.overlap(state.rows, page.items);
   const rows = [...state.rows, ...fresh.kept];
   const termination = worseTermination(state.termination, page.termination);
-  return succeed({ rows, end: state.end, attempt: state.attempt + 1, termination });
+  return succeed({ ...state, rows, attempt: state.attempt + 1, termination });
 }
 
 /**
@@ -191,7 +204,7 @@ export async function extend<TAcct, TCursor>(
 ): Promise<Procedure<IWalkState>> {
   const more = await fetchOnce({ ...a, ctx: { ...a.ctx, windowEnd: state.end } });
   if (!isOk(more)) return more;
-  return extendedState(a, state, more.value);
+  return extendedState(state, more.value);
 }
 
 /**

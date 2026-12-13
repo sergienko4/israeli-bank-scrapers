@@ -2,7 +2,7 @@
  * Direct cover for the per-account backfill loop, `collectAccountRows`.
  *
  * The loop's parts were each tested — coverage assessment, `planBackfill`,
- * `dropOverlap` — but nothing drove them together, and that is exactly where
+ * `trackOverlap` — but nothing drove them together, and that is exactly where
  * the transaction loss lived: the bound the loop derived never reached the
  * wire in any test, so a bound that excluded the oldest day looked correct in
  * every unit and lost rows in production.
@@ -33,6 +33,7 @@ import type {
 import type { Procedure } from '../../../../../Scrapers/Pipeline/Types/Procedure.js';
 import { fail, isOk, succeed } from '../../../../../Scrapers/Pipeline/Types/Procedure.js';
 import { makeMockContext, makeRecoverySessionStubs } from '../../Infrastructure/MockFactories.js';
+import { type IReadCounter, readCountingRow } from '../../Mediator/Scrape/ReadCountingRow.js';
 
 /** One dated row, as the provider serves it. */
 interface IRow {
@@ -307,21 +308,34 @@ function dayBefore(day: string): string {
 }
 
 /**
- * A provider that always serves one row a day older than the bound it was
- * asked under, so every ask makes progress yet the requested start is never
- * reached. Models a bank that will keep paging backwards indefinitely.
+ * The single row a receding provider serves for one day.
+ * @param day - The day the row is dated.
+ * @returns One row, identified by its day.
+ */
+function oneRowOn(day: string): readonly object[] {
+  return [{ date: day, id: day }];
+}
+
+/**
+ * A provider that always serves rows a day older than the bound it was asked
+ * under, so every ask makes progress yet the requested start is never reached.
+ * Models a bank that will keep paging backwards indefinitely.
  *
  * @param seen - Bounds the loop asked under, appended to in call order.
+ * @param rowsOn - The rows served for one day; one row by default.
  * @returns A mediator whose window recedes one day per ask.
  */
-function makeRecedingBus(seen: string[]): IApiMediator {
+function makeRecedingBus(
+  seen: string[],
+  rowsOn: (day: string) => readonly object[] = oneRowOn,
+): IApiMediator {
   const apiQuery = jest.fn(
     async (_op: unknown, variables: Record<string, unknown>): Promise<Procedure<unknown>> => {
       await Promise.resolve();
       const key = String(variables.end);
       seen.push(key);
       const day = key === 'none' ? STALL_DAY : dayBefore(key);
-      return succeed({ items: [{ date: day, id: day }] });
+      return succeed({ items: rowsOn(day) });
     },
   );
   const stubs = makeRecoverySessionStubs();
@@ -378,6 +392,58 @@ describe('collectAccountRows/completeness', () => {
     const bus = makeBus(seen, STALLED_REPLIES);
     await collect(bus, UNBACKFILLABLE_SHAPE);
     expect(seen).toEqual(['none']);
+  });
+});
+
+/** Distinct rows each receding reply carries, so a round's cost shows per row. */
+const ROWS_PER_REPLY = 4;
+
+/**
+ * Serve several distinct counted rows for each day.
+ * @param reads - Counter the rows report into.
+ * @returns The rows a receding provider serves for one day.
+ */
+function countedRowsOn(reads: IReadCounter): (day: string) => readonly object[] {
+  const slots = Array.from({ length: ROWS_PER_REPLY }, (_slot, slot): number => slot);
+  return (day): readonly object[] =>
+    slots.map((slot): object =>
+      readCountingRow(reads, { date: day, id: `${day}#${String(slot)}` }),
+    );
+}
+
+/** A start the first reply already reaches back past, so the walk takes one round. */
+const ONE_ROUND_START = new Date('2026-04-11T00:00:00Z');
+
+/** What one receding walk held, and what holding it cost. */
+interface IWalkCost {
+  readonly rows: number;
+  readonly readsPerRow: number;
+}
+
+/**
+ * Walk a receding provider of counted rows and price the walk per row held.
+ * @param startDate - The window start; a later one is covered in fewer rounds.
+ * @returns Rows held and whole-row reads per row.
+ */
+async function walkCost(startDate: Date): Promise<IWalkCost> {
+  const reads: IReadCounter = { count: 0 };
+  const rowsOn = countedRowsOn(reads);
+  const bus = makeRecedingBus([], rowsOn);
+  const { collected } = await collectWithLedger(bus, SHAPE, startDate);
+  const rows = collected.rows.length;
+  return { rows, readsPerRow: reads.count / rows };
+}
+
+describe('collectAccountRows/cost across rounds', () => {
+  it('spends at most two more reads per row however many rounds the walk takes', async () => {
+    // Auditing and mapping cost every row the same in any walk. Folding rows
+    // across rounds may add two reads per row: once in its round's reply and
+    // once as it joins the rows held. Re-counting everything held on every
+    // round grew with the number of rounds instead.
+    const oneRound = await walkCost(ONE_ROUND_START);
+    const everyRound = await walkCost(REQUESTED_START);
+    expect([oneRound.rows, everyRound.rows]).toEqual([ROWS_PER_REPLY, (12 + 1) * ROWS_PER_REPLY]);
+    expect(everyRound.readsPerRow - oneRound.readsPerRow).toBeLessThanOrEqual(2);
   });
 });
 
