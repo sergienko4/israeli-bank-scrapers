@@ -10,7 +10,7 @@ import {
   toErrorMessage,
 } from '../../../../Scrapers/Pipeline/Types/ErrorUtils.js';
 import foreignRealmError from '../../../Helpers/ForeignRealmError.js';
-import throwingMessageError from '../../../Helpers/ThrowingMessageError.js';
+import throwingGetterError from '../../../Helpers/ThrowingGetterError.js';
 
 const UNREPRESENTABLE_ERROR = '[unrepresentable error value]';
 
@@ -91,7 +91,7 @@ describe('toErrorMessage', () => {
   });
 
   it.each([
-    ['a message getter that throws', throwingMessageError(), ''],
+    ['a message getter that throws', throwingGetterError('message'), ''],
     ['a message that is no string', messageError(42), ''],
     ['a value whose prototype lookup throws', prototypeTrapProxy(), ''],
     ['a thrown Symbol', Symbol('syn-5521'), 'Symbol(syn-5521)'],
@@ -272,23 +272,6 @@ function namedError(name: unknown): Error {
   return Object.defineProperty(error, 'name', { value: name });
 }
 
-/**
- * An error whose `name` getter throws.
- * @returns The error.
- */
-function throwingNameError(): Error {
-  const error = new FixtureBoomError('syn-message-5521');
-  return Object.defineProperty(error, 'name', {
-    /**
-     * Refuse to name the error.
-     * @returns Never.
-     */
-    get(): string {
-      throw new FixtureBoomError('syn-name-getter');
-    },
-  });
-}
-
 describe('errorNameOf — a caught value names itself only as a class', () => {
   it.each([
     ['a built-in error', new TypeError('syn-ltt-7741'), 'TypeError'],
@@ -300,7 +283,7 @@ describe('errorNameOf — a caught value names itself only as a class', () => {
     ['a name carrying a token', namedError('syn-ltt-7741'), 'Error'],
     ['a name with spaces', namedError('Bearer syn-1209 Error'), 'Error'],
     ['a name that is no string', namedError(42), 'Error'],
-    ['a name getter that throws', throwingNameError(), 'Error'],
+    ['a name getter that throws', throwingGetterError('name'), 'Error'],
     ['a thrown string', 'syn-ltt-7741', 'Error'],
   ])('%s → logged as the class name or Error', (_label, error, expected) => {
     const name = errorNameOf(error);

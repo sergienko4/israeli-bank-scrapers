@@ -13,7 +13,7 @@
  */
 
 import type { Brand } from '../../Types/Brand.js';
-import { toError } from '../../Types/ErrorUtils.js';
+import { errorNameOf } from '../../Types/ErrorUtils.js';
 import type { IDriverCtx } from './ApiDirectScrapeTypes.js';
 import type { IExtractAccountsArgs } from './IApiDirectScrapeShape.js';
 
@@ -146,12 +146,18 @@ function discover(
 
 /**
  * Name a caught throw by type, never by message (which may carry PII).
+ *
+ * <p>The thrower sets an error's `name` as freely as its message, so only a
+ * known error class is named. Reading the name cannot throw either: an error
+ * whose name getter throws another such error would otherwise escape both
+ * catch blocks of this report.
  * @param prefix - What failed, as this module names it.
  * @param error - The caught value.
  * @returns The attribution string.
  */
 function failureReason(prefix: string, error: unknown): string {
-  return `${prefix} ${toError(error).name}`;
+  const errorName = errorNameOf(error);
+  return `${prefix} ${errorName}`;
 }
 
 /**

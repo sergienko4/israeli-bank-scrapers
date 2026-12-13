@@ -41,6 +41,7 @@ import type { Procedure } from '../../../../../Scrapers/Pipeline/Types/Procedure
 import { fail, succeed } from '../../../../../Scrapers/Pipeline/Types/Procedure.js';
 import { assertHas, assertOk } from '../../../../Helpers/AssertProcedure.js';
 import runScrapeAction from '../../../../Helpers/ScrapeAction.js';
+import throwingGetterError from '../../../../Helpers/ThrowingGetterError.js';
 import { makeMockContext } from '../../Infrastructure/MockFactories.js';
 import { ONEZERO_CASE, PEPPER_CASE } from './ApiDirectScrapeBankShapes.js';
 import { makeRouterBus } from './ApiDirectScrapeRouterBus.js';
@@ -687,6 +688,17 @@ function counterThrowing(message: string): () => number {
 }
 
 /**
+ * Build a `countDiscovered` stand-in that throws the given error.
+ * @param error - The error to throw.
+ * @returns A counter that always throws.
+ */
+function counterThrowingError(error: Error): () => number {
+  return () => {
+    throw error;
+  };
+}
+
+/**
  * Run a shape against a context whose logger throws on every `warn`.
  * @param shape - Shape under test.
  * @param bus - Pre-loaded mediator.
@@ -800,6 +812,42 @@ describe('Pepper #550 — the reporting warning is bounded and cannot break a ru
     const shape = pepperShapeWith({ countDiscovered });
 
     const result = await runWithBrokenWarn(shape, bus);
+
+    expect(result.success).toBe(true);
+  });
+
+  it('P550-DIAG-16 a name the thrower set never reaches the log', async () => {
+    // An error's name is set by whoever throws it, so it can carry the same
+    // data a message can. Only a known error class may be logged.
+    const healthy = succeed(PEPPER_CASE.fixtures.balance);
+    const bus = ilsBusWithBalance(healthy);
+    const named = new ScraperError('syn-named-5521');
+    named.name = LEAK_MARKER;
+    const countDiscovered = counterThrowingError(named);
+    const shape = pepperShapeWith({ countDiscovered });
+
+    const lines = await logLinesOf(shape, bus, 'warn');
+
+    const serialised = JSON.stringify(lines);
+    const reason = soleFailureReason(lines);
+    expect(reason).toBe('countDiscovered threw Error');
+    expect(serialised).not.toContain(LEAK_MARKER);
+  });
+
+  it('P550-DIAG-17 a name that cannot be read still cannot fail the scrape', async () => {
+    // Reading the name throws an error whose own name cannot be read either.
+    // Before the fix that carried the throw past both catch blocks of the
+    // report, discarding money the scrape had already fetched.
+    const healthy = succeed(PEPPER_CASE.fixtures.balance);
+    const bus = ilsBusWithBalance(healthy);
+    const inner = throwingGetterError('name');
+    const unreadable = throwingGetterError('name', inner);
+    const countDiscovered = counterThrowingError(unreadable);
+    const shape = pepperShapeWith({ countDiscovered });
+    const phase = runScrapeAction(shape);
+    const context = pepperContext(bus);
+
+    const result = await phase(context);
 
     expect(result.success).toBe(true);
   });
