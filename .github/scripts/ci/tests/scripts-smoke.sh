@@ -101,11 +101,18 @@ else
   fi
   assert_eq "wrong key exits non-zero" "1" "$bad_key_ok"
 
-  # Forged payload: a literal packet that was never encrypted. gpg exits 0
-  # on it under any key and writes the forged token.
+  # Forged payload: a literal packet that was never encrypted, named as this
+  # bank's sealed file. gpg exits 0 on it under any key and writes the forged
+  # token, so only the DECRYPTION_OKAY and GOODMDC checks can reject it.
   export CACHE_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  SEALED_NAME="${ROUNDTRIP_PLAIN##*/}"
   echo "forged-token" > /tmp/roundtrip-forged
-  gpg --batch --yes --store --output "$ROUNDTRIP_HANDOFF" /tmp/roundtrip-forged
+  gpg --batch --yes --store --set-filename "$SEALED_NAME" \
+    --output "$ROUNDTRIP_HANDOFF" /tmp/roundtrip-forged
+  forged_status=$(gpg --batch --yes --status-fd 1 --output /dev/null \
+    --decrypt "$ROUNDTRIP_HANDOFF" 2>/dev/null) || forged_status=""
+  forged_name=$(sed -n 's/^\[GNUPG:\] PLAINTEXT [^ ]* [^ ]* //p' <<<"$forged_status")
+  assert_eq "gpg alone takes the forged payload as this bank's" "$SEALED_NAME" "$forged_name"
   if bash "$SCRIPT_DIR/decrypt-token-cache.sh" "RoundtripBank" >/dev/null 2>&1; then
     forged_ok=0
   else
