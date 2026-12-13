@@ -248,14 +248,13 @@ function makeStuckFetcher(seen: (string | false)[]): PageFetcher<string, string>
 }
 
 /**
- * A merge that appends only the rows not already held.
+ * A merge that keeps only the rows not already held.
  * @param held - Rows accumulated so far.
  * @param incoming - Rows the new page carried.
- * @returns The held rows plus whatever was genuinely new.
+ * @returns Whatever was genuinely new.
  */
 function dropAlreadyHeld(held: readonly string[], incoming: readonly string[]): readonly string[] {
-  const fresh = incoming.filter((item): boolean => !held.includes(item));
-  return [...held, ...fresh];
+  return incoming.filter((item): boolean => !held.includes(item));
 }
 
 describe('Pagination.fetchPaginated/walks that stop making progress', () => {
@@ -325,6 +324,31 @@ describe('Pagination.fetchPaginated/walks that stop making progress', () => {
     const rows = isOkResult ? result.value.items : [];
     expect(rows).toEqual(['same']);
   });
+
+  it('joins every page onto one accumulator instead of rebuilding it per page', async () => {
+    const pages: IPage<string, string>[] = [
+      { items: ['a'], nextCursor: 'c1' },
+      { items: ['b'], nextCursor: 'c2' },
+      { items: ['c'], nextCursor: false },
+    ];
+    const heldByPage: (readonly string[])[] = [];
+    /**
+     * Record the accumulator each page joins, keeping every incoming row.
+     * @param held - Rows accumulated so far.
+     * @param incoming - Rows the new page carried.
+     * @returns Every incoming row.
+     */
+    function recordHeld(held: readonly string[], incoming: readonly string[]): readonly string[] {
+      heldByPage.push(held);
+      return incoming;
+    }
+    const fetchPage = makePagedFetcher(pages);
+    const result = await fetchPaginated({ fetchPage, stop: NEVER_STOP, merge: recordHeld });
+    const accumulators = new Set(heldByPage);
+    expect([heldByPage.length, accumulators.size]).toEqual([3, 1]);
+    const rows = isOk(result) ? result.value.items : [];
+    expect(rows).toEqual(['a', 'b', 'c']);
+  });
 });
 
 /**
@@ -355,5 +379,41 @@ describe('Pagination.fetchPaginated/the runaway ceiling', () => {
     expect(rows).toHaveLength(300);
     const termination = isOkResult ? result.value.termination : undefined;
     expect(termination).toBe('pageCeiling');
+  });
+});
+
+/** Rows one walk may hold before it stops asking, restated as the contract. */
+const ROW_CEILING = 100_000;
+
+/**
+ * A page carrying the same row many times.
+ * @param count - How many rows the page carries.
+ * @param nextCursor - Cursor the page hands back.
+ * @returns The page.
+ */
+function pageOfRows(count: number, nextCursor: string | false): IPage<string, string> {
+  const items = Array.from({ length: count }, (): string => 'row');
+  return { items, nextCursor };
+}
+
+describe('Pagination.fetchPaginated/the row ceiling', () => {
+  it('still asks for the next page while it holds exactly the ceiling', async () => {
+    const full = pageOfRows(ROW_CEILING, 'more');
+    const last = pageOfRows(1, false);
+    const fetchPage = makePagedFetcher([full, last]);
+    const result = await fetchPaginated({ fetchPage, stop: NEVER_STOP });
+    const walk = isOk(result) ? result.value : undefined;
+    expect(walk?.termination).toBe('exhausted');
+    expect(walk?.items).toHaveLength(ROW_CEILING + 1);
+  });
+
+  it('halts once the rows held pass the ceiling and keeps them', async () => {
+    const over = pageOfRows(ROW_CEILING + 1, 'more');
+    const unasked = pageOfRows(1, false);
+    const fetchPage = makePagedFetcher([over, unasked]);
+    const result = await fetchPaginated({ fetchPage, stop: NEVER_STOP });
+    const walk = isOk(result) ? result.value : undefined;
+    expect(walk?.termination).toBe('rowCeiling');
+    expect(walk?.items).toHaveLength(ROW_CEILING + 1);
   });
 });

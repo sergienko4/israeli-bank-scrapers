@@ -13,6 +13,14 @@ Raised from `>= 22.14.0` in 9.0.0. Enforced by the `engines` field, so npm warns
 
 ## Release notes
 
+### Unreleased - A scrape is capped at 100 accounts and 100,000 rows per walk
+
+**Impact:** Behavior
+
+A scrape whose bank lists more than 100 accounts (cards, for a card issuer) now fails with a `Generic` error, `accounts cap 100 exceeded`, before any per-account call, instead of walking every account. A transactions walk that already holds more than 100,000 rows stops asking for further pages and keeps what it has. That account's window coverage is then `lowerBoundReached` with the `paginationStoppedEarly` caveat, or `unproven` if the walk never reached the start date; it is never `covered`. Both limits are runaway backstops, set above normal use.
+
+**What to do:** None. If a scrape fails with `accounts cap 100 exceeded`, open an issue.
+
 ### Unreleased - Auth rejections are retried at most once per scrape
 
 **Impact:** Behavior

@@ -28,7 +28,7 @@ import dropOverlap from '../../Mediator/Scrape/RawOverlap.js';
 import type { IBackfillPlan } from '../../Mediator/Scrape/WindowBackfill.js';
 import { planBackfill } from '../../Mediator/Scrape/WindowBackfill.js';
 import type { IPaginatedWalk, PaginationTermination } from '../../Strategy/Fetch/Pagination.js';
-import { concatPages, fetchPaginated } from '../../Strategy/Fetch/Pagination.js';
+import { fetchPaginated, keepEveryRow } from '../../Strategy/Fetch/Pagination.js';
 import type { Option } from '../../Types/Option.js';
 import type { Procedure } from '../../Types/Procedure.js';
 import { isOk, succeed } from '../../Types/Procedure.js';
@@ -90,14 +90,14 @@ function labelOf<TAcct, TCursor>(a: IAcctCtx<TAcct, TCursor>): string {
  * Page merge for this account's walk.
  *
  * Bound to the account's label so the collapse reports under the same identity
- * as the rest of the walk. A shape that declares nothing keeps plain
- * concatenation, which is correct for disjoint pages and costs nothing.
+ * as the rest of the walk. A shape that declares nothing keeps every row a page
+ * carries, which is correct for disjoint pages and costs nothing.
  *
  * @param a - Per-account context.
- * @returns The merge the paginator should join pages with.
+ * @returns The merge that picks which page rows join the walk.
  */
 function buildMerge<TAcct, TCursor>(a: IAcctCtx<TAcct, TCursor>): PageMerge {
-  if (a.shape.transactions.pagesMayOverlap !== true) return concatPages;
+  if (a.shape.transactions.pagesMayOverlap !== true) return keepEveryRow;
   const label = labelOf(a);
   return buildOverlapMerge(label);
 }

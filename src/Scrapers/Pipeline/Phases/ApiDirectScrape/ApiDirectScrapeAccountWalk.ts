@@ -10,10 +10,11 @@
  */
 
 import type { WindowCaveat } from '../../../../WindowCoverage.js';
+import { ScraperErrorTypes } from '../../../Base/ErrorTypes.js';
 import { makeEvidenceLedger } from '../../Mediator/Scrape/CoverageAudit/EvidenceLedger.js';
 import type { IAuditedAccount } from '../../Types/Domain/AuditedAccount.js';
 import type { Procedure } from '../../Types/Procedure.js';
-import { isOk, succeed } from '../../Types/Procedure.js';
+import { fail, isOk, succeed } from '../../Types/Procedure.js';
 import type { IAccountTxns } from './ApiDirectScrapeAccountTxns.js';
 import { fetchAccountTxns } from './ApiDirectScrapeAccountTxns.js';
 import fetchBalance from './ApiDirectScrapeBalance.js';
@@ -33,6 +34,17 @@ export interface IAccountResult {
 
 /** Accumulator for per-account scrape results. */
 type AcctsAcc = Procedure<readonly IAccountResult[]>;
+
+/**
+ * Most accounts one run walks.
+ *
+ * Each account costs a balance call and a paginated transactions walk, so the
+ * account list the bank sends decides how much work a run does. A longer list
+ * fails the scrape before any per-account call: walking only part of it would
+ * publish a partial scrape as if it were whole. A card issuer's cards are its
+ * accounts here, so this bounds them too.
+ */
+const MAX_ACCOUNTS_PER_RUN = 100;
 
 /**
  * Build the account's balance field — OMITTED when the figure is unknown.
@@ -173,15 +185,26 @@ function extendAcc<TAcct, TCursor>(
 }
 
 /**
+ * Refuse an account list longer than the cap.
+ * @returns A resolved Generic failure naming the cap.
+ */
+function overAccountCap(): Promise<AcctsAcc> {
+  const message = `accounts cap ${String(MAX_ACCOUNTS_PER_RUN)} exceeded`;
+  const refused = fail(ScraperErrorTypes.Generic, message);
+  return Promise.resolve(refused);
+}
+
+/**
  * Iterate accounts sequentially, short-circuiting on failure.
  * @param d - Driver context.
  * @param accounts - Flat account list.
- * @returns Accounts accumulator procedure.
+ * @returns Accounts accumulator procedure, or a failure when the list is over the cap.
  */
 export function iterateAccounts<TAcct, TCursor>(
   d: IDriverCtx<TAcct, TCursor>,
   accounts: readonly TAcct[],
 ): Promise<AcctsAcc> {
+  if (accounts.length > MAX_ACCOUNTS_PER_RUN) return overAccountCap();
   const seed = emptyAcc();
   return accounts.reduce((prev, acct): Promise<AcctsAcc> => extendAcc(d, acct, prev), seed);
 }

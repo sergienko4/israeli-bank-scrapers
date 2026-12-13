@@ -52,6 +52,7 @@ const TERMINATION_DOUBT: ReadonlyMap<PaginationTermination, number> = new Map<
   ['predicateStop', DOUBT_SUFFICIENT],
   ['cursorRepeat', DOUBT_LOSS],
   ['pageCeiling', DOUBT_LOSS],
+  ['rowCeiling', DOUBT_LOSS],
 ]);
 
 /**

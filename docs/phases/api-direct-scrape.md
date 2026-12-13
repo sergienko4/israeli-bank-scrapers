@@ -153,6 +153,24 @@ which this mode does not recover — even though the per-request mode recognises
 that degrade as auth-shaped (`authRejected`). A whole-scrape shape should
 therefore leave `fallbackOnFail` off its balance step.
 
+## Run bounds — accounts and rows
+
+The bank's replies decide how much work a scrape does, so two ceilings stop a
+broken or hostile provider from growing it without limit. Neither publishes a
+partial scrape as a whole one.
+
+- **Accounts per run — 100.** `iterateAccounts`
+  (`ApiDirectScrapeAccountWalk.ts`) refuses a longer account list before any
+  per-account call and fails the scrape with a `Generic` error naming the cap.
+  A card issuer's cards are its accounts here, so this bounds them too.
+- **Rows per walk — 100,000.** `fetchPaginated` halts a walk that already holds
+  more than `MAX_PAGINATED_ROWS` rows while another page is on offer. It keeps
+  what it holds and reports `rowCeiling`, which the
+  [coverage audit](../observability/coverage-audit.md) counts as loss
+  (`paginationStoppedEarly`). A final page that crosses the line still
+  completes the walk. The cap is per walk; backfill runs a bounded number of
+  walks per account.
+
 ## Per-bank shape extractors
 
 Each api-direct bank declares its own `IApiDirectScrapeShape`:
@@ -398,11 +416,11 @@ A canary (`WindowDeclaredCanary.test.ts`) keeps the cross-bank contract from dri
 
 ## Duplicate collapse — opt-in, and only when redundancy is proven
 
-`fetchPaginated` joins pages with a `PageMerge` — a two-argument function over the accumulated rows and the page just fetched. Its default is `concatPages` (`Strategy/Fetch/Pagination.ts`), which appends blindly, so under that default a provider that ignores the cursor and re-serves a page emits every row on it twice. A shape declaring `pagesMayOverlap: true` gets `buildOverlapMerge` (`Mediator/Scrape/OverlapMerge.ts`) instead, which runs each page through `dropOverlap` against the rows already held — the same multiset difference the backfill re-ask uses, applied at every page boundary rather than once at the end. PayBox solves the problem a third way, inside its own cursor logic.
+`fetchPaginated` filters each page through a `PageMerge` — a two-argument function over the rows already held and the page just fetched that returns the page rows to keep. The paginator appends them to one accumulator in place rather than copying the accumulator per page. Its default is `keepEveryRow` (`Strategy/Fetch/Pagination.ts`), which keeps the whole page, so under that default a provider that ignores the cursor and re-serves a page emits every row on it twice. A shape declaring `pagesMayOverlap: true` gets `buildOverlapMerge` (`Mediator/Scrape/OverlapMerge.ts`) instead, which runs each page through `dropOverlap` against the rows already held — the same multiset difference the backfill re-ask uses, applied at every page boundary rather than once at the end. PayBox solves the problem a third way, inside its own cursor logic.
 
 The paginator also halts on a **repeated cursor**: if a provider hands back the cursor it was just given, the walk stops and keeps what it has rather than spinning to `MAX_PAGES`. The guard is cursor identity and not accumulator length on purpose — Yahav walks month chunks and an empty month is legitimate, so a length-based guard would truncate it at the first quiet month.
 
-`MAX_PAGES` behind it is a runaway backstop, not a budget, and is sized so it cannot fire on legitimate work. That sizing matters because of which end it truncates: month-chunked shapes walk **oldest-first**, so a walk cut short at the ceiling loses the most **recent** months — and the window guardrails would not report it, because they assert the old end of the range against `startDate`. At 300 a month-chunked walk spans 25 years, beyond any Israeli bank's retention, while a genuine non-terminating walk still stops. A ceiling halt is always a WARN naming the reason and the row count.
+`MAX_PAGES` behind it is a runaway backstop, not a budget, and is sized so it cannot fire on legitimate work. That sizing matters because of which end it truncates: month-chunked shapes walk **oldest-first**, so a walk cut short at the ceiling loses the most **recent** months — and the window guardrails would not report it, because they assert the old end of the range against `startDate`. At 300 a month-chunked walk spans 25 years, beyond any Israeli bank's retention, while a genuine non-terminating walk still stops. A ceiling halt is always a WARN naming the reason and the row count. A second ceiling bounds the rows a walk holds rather than the pages it fetches — see [Run bounds](#run-bounds-accounts-and-rows).
 
 `collapseDuplicates` (`Mediator/Scrape/TxnDedup.ts`) is the generic mechanism, and it is **off unless a shape declares `transactions.dedupKeyFields`**. `refineTxns` passes an `IDedupArgs` (`txns`, `keyFields`, `label`) and receives an `IDedupResult` (`kept`, `collapsed`, `collisions`). **No bank declares a key today**, so behaviour is unchanged for all of them.
 

@@ -81,8 +81,8 @@ export interface ICollectedRows {
    * How the account's pagination ended, worst round winning.
    *
    * <p>`exhausted` means the planned cursor walk completed without a detected
-   * halt; it does not prove provider retention. `cursorRepeat` and
-   * `pageCeiling` may leave rows unseen. `predicateStop` is caller-controlled,
+   * halt; it does not prove provider retention. `cursorRepeat`, `pageCeiling`
+   * and `rowCeiling` may leave rows unseen. `predicateStop` is caller-controlled,
    * so the independent date audit decides whether it stopped late enough.
    */
   readonly termination: PaginationTermination;
