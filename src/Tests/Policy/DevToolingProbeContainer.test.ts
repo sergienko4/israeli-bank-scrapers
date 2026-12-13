@@ -16,8 +16,10 @@
  *   DPC-4  the container gets the tracked files and nothing else: no ignored
  *          `.env`, no `node_modules`, no untracked file
  *   DPC-5  the container runs with every capability dropped, no new
- *          privileges, the caller's uid and gid, HOME alone, the output
- *          directory as its one mount, and the probe command
+ *          privileges, the caller's uid and gid, an init that signals the
+ *          whole process group, nothing from the caller's environment (only
+ *          HOME and the proxy variables, empty), the output directory as its
+ *          one mount, and the probe command
  *   DPC-6  the launcher fails unless the probe leaves exactly `report.md` and
  *          `verdict.json`, as regular files, and passes a failed probe's
  *          status on
@@ -56,10 +58,18 @@ const PROBE_COMMAND = [
 const ISOLATION = [
   '--rm',
   '--init',
+  '--env',
+  'TINI_KILL_PROCESS_GROUP=1',
   '--interactive',
   '--cap-drop=ALL',
   '--security-opt=no-new-privileges',
 ];
+
+/** The proxy variables docker copies in from its client config unless a run sets them. */
+const PROXY_VARIABLES = ['HTTP', 'HTTPS', 'FTP', 'NO', 'ALL'].flatMap(name => [
+  `${name}_PROXY`,
+  `${name.toLowerCase()}_proxy`,
+]);
 
 /** Text in the files the container must never get. */
 const DOTENV_SECRET = 'DOTENV-SECRET';
@@ -331,7 +341,8 @@ function runLauncher(scenario: IScenario): ILauncherRun {
 function runCall(out: string): DockerCall {
   const uid = process.getuid?.();
   const gid = process.getgid?.();
-  const identity = ['--user', `${String(uid)}:${String(gid)}`, '--env', 'HOME=/tmp'];
+  const proxies = PROXY_VARIABLES.flatMap(name => ['--env', `${name}=`]);
+  const identity = ['--user', `${String(uid)}:${String(gid)}`, '--env', 'HOME=/tmp', ...proxies];
   const command = ['bash', '-euo', 'pipefail', '-c', PROBE_COMMAND];
   return ['run', ...ISOLATION, ...identity, '--volume', `${out}:/out`, STUB_IMAGE, ...command];
 }

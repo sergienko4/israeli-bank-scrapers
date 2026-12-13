@@ -105,14 +105,18 @@ issue as it was.
 in a throwaway container built from `docker/Dockerfile.dev-tooling-probe`. The
 container gets the files git tracks, as an archive on its stdin, and nothing
 else: no `.env`, no `node_modules`, no mount of the checkout. It runs as the
-runner's user, with every capability dropped and no new privileges, and its
-environment holds `HOME` alone. It can write to one directory, which must
-start empty, and the launcher fails unless that directory ends up holding
-exactly `report.md` and `verdict.json`, as regular files: a symlink there
-would point the upload or the job summary at a file of the probe's choosing.
-The image is one exact Node release in `.nvmrc`'s major, pinned by digest;
-Dependabot bumps it within that major, and a Node major moves by hand, with
-`.nvmrc`. Docker Hub does not rate-limit pulls on GitHub-hosted runners
+runner's user, with every capability dropped and no new privileges, and gets
+nothing from the runner's environment: the launcher passes `HOME`,
+`TINI_KILL_PROCESS_GROUP=1`, so that Ctrl-C or a cancelled run reaches npm and
+node, not just the shell that waits on them, and the proxy variables Docker
+would otherwise copy in from its client config, set empty, so the probe reaches
+the registry directly. It can write to one directory, which must start empty,
+and the launcher fails unless that directory ends up holding exactly
+`report.md` and `verdict.json`, as regular files: a symlink there would point
+the upload or the job summary at a file of the probe's choosing. The image is
+one exact Node release in `.nvmrc`'s major, pinned by digest; Dependabot bumps
+it within that major, and a Node major moves by hand, with `.nvmrc`. Docker Hub
+does not rate-limit pulls on GitHub-hosted runners
 ([Publishing Docker images](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)),
 so the job does not log in; a failed pull fails it, as a registry outage does.
 
