@@ -248,7 +248,10 @@ value. The tag is keyed by the caller's password or the bank's
 `n` nor `k` is written. A `jwt-claim` seed whose `from` is the warm start's
 `credsField`, such as PayBox's `pl.uId`, reads the JWT from the carry slot
 the restore filled, so the token is opened once; a cold start or a refused
-token leaves that slot empty. `decodeRawCarry` checks an account to bind,
+token leaves that slot empty. Seed and bootstrap evaluators share an
+`ISeedScope` (the credentials, the config and the carry so far), which is
+how `jwt-claim` reads that slot.
+`decodeRawCarry` checks an account to bind,
 size, prefix, canonical base64url, JSON, shape (no field beyond those five),
 provider, account and a non-empty value,
 refusing with a reason from `WARM_RAW_CARRY_REJECTIONS` and never a value.
@@ -330,7 +333,7 @@ prefix, canonical base64url, JSON, shape, provider, account, slots (exactly
 the config's, each non-empty text), then the jar (present exactly when the
 config keeps it, each cookie well-typed) — and refuses with a reason from
 `WARM_BUNDLE_REJECTIONS`, never a value. Every account value must be
-non-blank (`unbound`). `decodeWarmBundle` returns an `IWarmBundle`: the `BundleCarry` slots and the jar, or `false` when the config keeps none. The parts the codecs share live in `Flow/WarmTokenParts.ts`: `WARM_TOKEN_PREFIX`, `accountsJson` (the normalized account array), `tagFields` (the `a` tag — a 16-hex keyed HMAC, or a SHA-256 digest when no key is supplied — and, only when keyed, the `n` nonce and `k` cost), `hasTagFields` (the tag fields' shape and the cost allowlist), `identityMatches` (which also accepts a stored legacy tag when the token has no nonce), `accountsMatch` for an ordered account array, `wrapJsonText` and `parseJsonBody` for the body, `isRecordValue`, `isListValue`, `isStoredCookie` and `projectCookie` for the shape and cookies, and `textAt` for a slot's text. A stored legacy tag still opens, so tokens minted before keying keep working.
+non-blank (`unbound`). `decodeWarmBundle` returns an `IWarmBundle`: the `BundleCarry` slots and the jar, or `false` when the config keeps none. The parts the codecs share live in `Flow/WarmTokenParts.ts`: `WARM_TOKEN_PREFIX`, `accountsJson` (the normalized account array), `tagFields` (resolves an `ITagFields`: the `a` tag — a 16-hex keyed HMAC or, when no key is supplied, a 16-hex SHA-256 digest — and, only when keyed, the `n` nonce and `k` cost), `hasTagFields` (that shape and the cost allowlist), `identityMatches` (which also accepts a stored legacy tag when the token has no nonce), `accountsMatch` for an ordered account array, `wrapJsonText` and `parseJsonBody` for the body, `isRecordValue`, `isListValue`, `isStoredCookie` and `projectCookie` for the shape and cookies, and `textAt` for a slot's text. A stored legacy tag still opens, so tokens minted before keying keep working.
 
 A keyed tag is a password verifier: whoever holds the token can test password
 guesses against it offline. Each check therefore costs one scrypt derivation
@@ -342,7 +345,7 @@ choose the memory a check spends. A keyed token with no `k`, minted before the
 cost was recorded, is checked at 2^14 and replaced at 2^17 on the next
 publish.
 
-Each kind's ops take an `IWarmRunArgs` (config, bus and creds) and restore a `WarmCarry` starting carry: `restoreJar` and `exportJar` (`TokenStrategyFromConfig.jar.ts`), and `restoreBundle` and `exportBundle` (`TokenStrategyFromConfig.bundle.ts`). Both skip a token through `skipWarmRestore` and publish through `publishWithin`, which applies `maxTokenChars`. The build rules read either bound kind through `boundWarmOf`, which returns a `BoundWarmStart` (a cookie-jar or carry-bundle config) or `false`, and check cookie domains through `hasCookieDomains` (`Core/Builder/ApiDirectRuleInput.ts`).
+Each kind's ops take an `IWarmRunArgs` (config, bus and creds): `restoreJar` and `exportJar` (`TokenStrategyFromConfig.jar.ts`), and `restoreBundle` and `exportBundle` (`TokenStrategyFromConfig.bundle.ts`). A restore returns a `WarmRestore`, which resolves to the `WarmCarry` starting carry or to `false` when the cold login runs; an export returns a `WarmPublish`, which resolves to the next token or to `''` for none. Both skip a token through `skipWarmRestore` and publish through `publishWithin`, which applies `maxTokenChars`. The build rules read either bound kind through `boundWarmOf`, which returns a `BoundWarmStart` (a cookie-jar or carry-bundle config) or `false`, and check cookie domains through `hasCookieDomains` (`Core/Builder/ApiDirectRuleInput.ts`).
 
 The bundle's ops:
 
