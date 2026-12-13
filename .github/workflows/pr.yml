@@ -251,7 +251,7 @@ jobs:
       # sets none of the other flags.
       - uses: $/.github/actions/setup-node-deps
         if: needs.changes.outputs.full_suite == 'true' || needs.changes.outputs.deps == 'true' || needs.changes.outputs.ci_scripts == 'true' || needs.changes.outputs.syntax_guardrails == 'true' || needs.changes.outputs.metrics == 'true' || needs.changes.outputs.test_config == 'true'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         timeout-minutes: 10
         with:
           node-version-file: .nvmrc

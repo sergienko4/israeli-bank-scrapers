@@ -90,7 +90,7 @@ jobs:
         run: |
           echo "::error::force_publish publishes only from main. Run Main Pipeline on main instead."
           exit 1
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         id: release
         with:
           token: ${{ secrets.RELEASE_TOKEN }} # PAT with contents:write — needed for cross-branch release commits
@@ -225,7 +225,7 @@ jobs:
           # back to git — release-please publishes the tag/release in
           # its own job above. Closes zizmor `artipacked`.
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           # Trusted Publishing requires npm 11.5.1+ (npm docs, "Trusted
           # publishing for npm packages"). No Node 22 release bundles it —

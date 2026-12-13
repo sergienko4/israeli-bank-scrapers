@@ -31,7 +31,7 @@ jobs:
       # No Actions caches. This job builds the site `deploy` publishes; a
       # restored cache is unpacked before the build runs, and any job on
       # `main` can save entries this job would restore.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
