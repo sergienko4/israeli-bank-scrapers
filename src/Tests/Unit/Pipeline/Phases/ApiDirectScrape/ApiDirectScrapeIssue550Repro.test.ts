@@ -608,6 +608,16 @@ function counterReturning(discovered: number): () => number {
 }
 
 /**
+ * Build a `countDiscovered` stand-in that returns raw JSON as its count, as
+ * an unchecked cast over a bank payload would.
+ * @param value - What the counter returns.
+ * @returns A counter typed as numeric that is not.
+ */
+function counterReturningJson(value: unknown): () => number {
+  return () => value as number;
+}
+
+/**
  * Run Pepper with a chosen `countDiscovered` and collect one log level.
  * @param discovered - What the shape's counter will return.
  * @param level - Which pino level to capture.
@@ -850,5 +860,24 @@ describe('Pepper #550 — the reporting warning is bounded and cannot break a ru
     const result = await phase(context);
 
     expect(result.success).toBe(true);
+  });
+
+  it.each([
+    ['a string', LEAK_MARKER],
+    ['an array', [LEAK_MARKER]],
+  ])('P550-DIAG-18 a count returned as %s never reaches the log', async (_label, value) => {
+    // The counter is typed to return a number, but a cast over bank JSON can
+    // hand back anything. Whatever it returns must not reach the log as text.
+    const healthy = succeed(PEPPER_CASE.fixtures.balance);
+    const bus = ilsBusWithBalance(healthy);
+    const countDiscovered = counterReturningJson(value);
+    const shape = pepperShapeWith({ countDiscovered });
+
+    const lines = await logLinesOf(shape, bus, 'warn');
+
+    const serialised = JSON.stringify(lines);
+    const reason = soleFailureReason(lines);
+    expect(reason).toBe('countDiscovered returned no number');
+    expect(serialised).not.toContain(LEAK_MARKER);
   });
 });

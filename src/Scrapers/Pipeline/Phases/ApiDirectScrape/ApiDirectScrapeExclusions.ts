@@ -138,10 +138,30 @@ function discover(
   args: IExtractAccountsArgs,
 ): number | string {
   try {
-    return count(args);
+    return runCounter(count, args);
   } catch (error) {
     return failureReason('countDiscovered threw', error);
   }
+}
+
+/**
+ * Run the shape's counter and accept only a number from it.
+ *
+ * <p>The counter is typed to return a number, but a cast over bank JSON can
+ * hand back a string or an array. A string would be taken for a failure
+ * reason and an array formatted into one, so either would carry text a bank
+ * chose into the warning.
+ * @param count - The shape's counter.
+ * @param args - The bundle handed to the shape's extractor.
+ * @returns The count, or why it cannot be used.
+ */
+function runCounter(
+  count: (args: IExtractAccountsArgs) => number,
+  args: IExtractAccountsArgs,
+): number | string {
+  const discovered: unknown = count(args);
+  if (typeof discovered === 'number') return discovered;
+  return 'countDiscovered returned no number';
 }
 
 /**
