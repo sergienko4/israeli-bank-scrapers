@@ -117,9 +117,10 @@ class FakeGraphQLStrategy extends GraphQLFetchStrategy {
   /**
    * Create a FakeGraphQLStrategy.
    * @param recorder - Shared capture object.
+   * @param options - Native fetch options, such as the bank-text policy.
    */
-  constructor(recorder: IRecorder) {
-    super('https://gql.example');
+  constructor(recorder: IRecorder, options: INativeFetchOptions = {}) {
+    super('https://gql.example', {}, options);
     this._recorder = recorder;
   }
 
@@ -183,13 +184,36 @@ function registerWkQuery(...args: Parameters<QueriesModule['registerWkQuery']>):
 /**
  * Build an ApiMediator wired to a recorder.
  * @param recorder - Capture object.
+ * @param gqlOptions - GraphQL transport options, such as the bank-text policy.
  * @returns Mediator + graphql strategy reference.
  */
-function buildMediator(recorder: IRecorder): IApiMediator {
+function buildMediator(recorder: IRecorder, gqlOptions: INativeFetchOptions = {}): IApiMediator {
   const fetchStrategy = makeFetchStrategy(recorder);
-  const graphqlStrategy = new FakeGraphQLStrategy(recorder);
+  const graphqlStrategy = new FakeGraphQLStrategy(recorder, gqlOptions);
   return api.createApiMediator(HINT, fetchStrategy, graphqlStrategy);
 }
+
+/** GraphQL transport options for a bank that opts in to its own error text. */
+const KEEP_BANK_TEXT: INativeFetchOptions = { omitBankText: false };
+
+/** A bank's GraphQL error text; it reaches a failure only under {@link KEEP_BANK_TEXT}. */
+const BANK_ERROR_TEXT = 'Request failed with status code 500';
+
+/** Each bank-text policy, and the error label it builds from {@link BANK_ERROR_TEXT}. */
+const BANK_TEXT_POLICY_CASES: readonly {
+  policy: string;
+  options: INativeFetchOptions;
+  label: string;
+}[] = [
+  { policy: 'omits the bank error text by default', options: {}, label: 'error message omitted' },
+  { policy: 'keeps it when the bank opts in', options: KEEP_BANK_TEXT, label: BANK_ERROR_TEXT },
+];
+
+/** Error messages the envelope cannot label with, so the opt-in path names `<unknown>`. */
+const UNREADABLE_MESSAGE_CASES: readonly { kind: string; message: unknown }[] = [
+  { kind: 'an empty error message', message: '' },
+  { kind: 'a non-string error message', message: 42 },
+];
 
 /**
  * Set-Cookie hook stub that keeps nothing.
@@ -393,28 +417,22 @@ describe('ApiMediator/apiQuery', () => {
     if (!isOk(result)) expect(result.errorMessage).toContain('graphql errors');
   });
 
-  it('names the failing operation so the bank-side error is traceable', async () => {
+  it.each(BANK_TEXT_POLICY_CASES)('names the failing operation; $policy', async testCase => {
     const doc = 'query Movements($id: ID!) { movements(id: $id) { id } }';
     registerWkQuery('transactions', HINT, doc);
     const recorder = makeRecorder();
-    recorder.queryResult = succeed({
-      errors: [{ message: 'Request failed with status code 500' }],
-    });
-    const mediator = buildMediator(recorder);
+    recorder.queryResult = succeed({ errors: [{ message: BANK_ERROR_TEXT }] });
+    const mediator = buildMediator(recorder, testCase.options);
     const result = await mediator.apiQuery('transactions', {});
-    const isOkResult = isOk(result);
-    expect(isOkResult).toBe(false);
-    if (!isOk(result))
-      expect(result.errorMessage).toBe(
-        'graphql errors [Movements]: Request failed with status code 500',
-      );
+    const expected = `graphql errors [Movements]: ${testCase.label}`;
+    expect(result).toMatchObject({ success: false, errorMessage: expected });
   });
 
   it.each(OPERATION_LABEL_CASES)('$label', async ({ document, expected }) => {
     registerWkQuery('transactions', HINT, document);
     const recorder = makeRecorder();
     recorder.queryResult = succeed({ errors: [{ message: 'bad' }] });
-    const mediator = buildMediator(recorder);
+    const mediator = buildMediator(recorder, KEEP_BANK_TEXT);
     const result = await mediator.apiQuery('transactions', {});
     const isOkResult = isOk(result);
     expect(isOkResult).toBe(false);
@@ -494,29 +512,17 @@ describe('ApiMediator — query-string append + GraphQL envelope edges', () => {
     }
   });
 
-  it('GraphQL envelope with empty errors[] surfaces "<unknown>" message label', async () => {
-    registerWkQuery('customer', HINT, 'query { me { id } }');
-    const recorder = makeRecorder();
-    const errorEnvelope = { errors: [{ message: '' }] };
-    recorder.queryResult = succeed(errorEnvelope);
-    const mediator = buildMediator(recorder);
-    const result = await mediator.apiQuery('customer', {});
-    const isOkResult = isOk(result);
-    expect(isOkResult).toBe(false);
-    if (!isOk(result)) expect(result.errorMessage).toContain('<unknown>');
-  });
-
-  it('GraphQL envelope with non-string error message surfaces "<unknown>"', async () => {
-    registerWkQuery('customer', HINT, 'query { me { id } }');
-    const recorder = makeRecorder();
-    const errorEnvelope = { errors: [{ message: 42 }] };
-    recorder.queryResult = succeed(errorEnvelope);
-    const mediator = buildMediator(recorder);
-    const result = await mediator.apiQuery('customer', {});
-    const isOkResult = isOk(result);
-    expect(isOkResult).toBe(false);
-    if (!isOk(result)) expect(result.errorMessage).toContain('<unknown>');
-  });
+  it.each(UNREADABLE_MESSAGE_CASES)(
+    'GraphQL envelope with $kind surfaces "<unknown>"',
+    async ({ message }) => {
+      registerWkQuery('customer', HINT, 'query { me { id } }');
+      const recorder = makeRecorder();
+      recorder.queryResult = succeed({ errors: [{ message }] });
+      const mediator = buildMediator(recorder, KEEP_BANK_TEXT);
+      const result = await mediator.apiQuery('customer', {});
+      expect(result).toMatchObject({ success: false, errorMessage: 'graphql errors: <unknown>' });
+    },
+  );
 });
 
 describe('ApiMediator/reuseContract', () => {

@@ -214,7 +214,7 @@ describe('fetchBalance converts a shape throw into a typed failure', () => {
     expect(result.success).toBe(false);
     if (!isOk(result)) {
       expect(result.errorType).toBe(ScraperErrorTypes.Generic);
-      expect(result.errorMessage).toBe('shape balance.isAbsent threw: absence probe exploded');
+      expect(result.errorMessage).toBe('shape balance.isAbsent threw: ScraperError');
     }
   });
 
@@ -226,7 +226,7 @@ describe('fetchBalance converts a shape throw into a typed failure', () => {
     expect(result.success).toBe(false);
     if (!isOk(result)) {
       expect(result.errorType).toBe(ScraperErrorTypes.Generic);
-      expect(result.errorMessage).toBe('shape balance.extract threw: balance mapper exploded');
+      expect(result.errorMessage).toBe('shape balance.extract threw: ScraperError');
     }
   });
 });

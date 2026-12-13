@@ -55,13 +55,13 @@ describe('fetchAccounts identity-extraction failure contract', () => {
     expect(isSuccess).toBe(false);
   });
 
-  it('surfaces the shape rejection reason in the failure message', async () => {
+  it('names the callback and error class, not the thrown reason', async () => {
     const d = driverWith(() => {
       throw new ScraperError('FIBI userData row is missing its branch code');
     });
     const result = await fetchAccounts(d);
     const message = isOk(result) ? '' : result.errorMessage;
-    expect(message).toMatch(/extractAccounts threw: .*missing its branch code/);
+    expect(message).toBe('shape extractAccounts threw: ScraperError');
   });
 
   it('converts a non-Error throw into a failed Procedure', async () => {

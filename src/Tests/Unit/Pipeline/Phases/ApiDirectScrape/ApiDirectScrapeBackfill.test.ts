@@ -704,9 +704,7 @@ describe('collectAccountRows/shape callbacks that throw', () => {
     expect(result.success).toBe(false);
     if (!isOk(result)) {
       expect(result.errorType).toBe(ScraperErrorTypes.Generic);
-      expect(result.errorMessage).toBe(
-        'shape transactions.extractPage threw: page mapper exploded',
-      );
+      expect(result.errorMessage).toBe('shape transactions.extractPage threw: ScraperError');
     }
   });
 
@@ -722,7 +720,7 @@ describe('collectAccountRows/shape callbacks that throw', () => {
     expect(result.success).toBe(false);
     if (!isOk(result)) {
       expect(result.errorType).toBe(ScraperErrorTypes.Generic);
-      expect(result.errorMessage).toBe('shape transactions.stop threw: stop rule exploded');
+      expect(result.errorMessage).toBe('shape transactions.stop threw: ScraperError');
     }
   });
 });

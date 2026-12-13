@@ -185,7 +185,7 @@ describe('ApiDirectScrapeBootstrap/step list', () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.errorType).toBe(ScraperErrorTypes.Generic);
-      expect(result.errorMessage).toBe('shape bootstrap.extractPatch threw: patch mapper exploded');
+      expect(result.errorMessage).toBe('shape bootstrap.extractPatch threw: ScraperError');
     }
     expect(boot.posts).toHaveLength(1);
   });

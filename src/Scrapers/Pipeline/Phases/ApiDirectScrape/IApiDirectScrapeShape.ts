@@ -461,8 +461,8 @@ export interface IResponseSessionSpec {
  * {@link IApiDirectScrapeTxnsStep.stop},
  * {@link IWindowRequestPolicy.validatePlan} and
  * {@link IApiDirectScrapeBootstrapStep.extractPatch}. Their throws become a
- * typed `Generic` failure carrying `shape <callback> threw: <message>` instead
- * of an escaping exception, which keeps the scrape inside its `Procedure`
+ * typed `Generic` failure carrying `shape <callback> threw: <error class>`
+ * instead of an escaping exception, which keeps the scrape inside its `Procedure`
  * contract and lets `runScrapeWithRecovery` see a warm-session failure and retry
  * once.
  *

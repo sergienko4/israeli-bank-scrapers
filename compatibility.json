@@ -8,6 +8,13 @@
   },
   "entries": [
     {
+      "version": "unreleased",
+      "impact": "behavior",
+      "title": "Shape callback throws and GraphQL errors omit the bank's text",
+      "detail": "A shape callback that throws now fails as `shape <callback> threw: <ErrorClass>`, naming only the error class, because a parse error can quote the bank's answer. A GraphQL reply that lists errors now fails as `graphql errors [<operation>]: error message omitted`, including the login probe; the bank's first error message is kept only when the bank's transport sets `omitBankText: false`. Error types, recovery decisions and successful calls are unchanged.",
+      "action": "Read `errorType` and `errorMessage`, and do not match on the bank's wording in these messages."
+    },
+    {
       "version": "10.1.0",
       "impact": "behavior",
       "title": "Warm-start tokens are bound to the bank and account",

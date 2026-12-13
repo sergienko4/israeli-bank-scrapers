@@ -163,9 +163,7 @@ describe('collectAccountRows — request-plan validation', () => {
     expect(result.success).toBe(false);
     if (!isOk(result)) {
       expect(result.errorType).toBe(ScraperErrorTypes.Generic);
-      expect(result.errorMessage).toBe(
-        'shape transactions.validatePlan threw: plan guard exploded',
-      );
+      expect(result.errorMessage).toBe('shape transactions.validatePlan threw: ScraperError');
     }
     expect(seen).toHaveLength(0);
   });

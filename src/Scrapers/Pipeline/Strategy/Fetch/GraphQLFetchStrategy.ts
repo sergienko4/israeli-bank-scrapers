@@ -57,6 +57,14 @@ class GraphQLFetchStrategy extends NativeFetchStrategy {
   }
 
   /**
+   * Whether the bank's own text stays out of failures from this transport.
+   * @returns False only when the bank opted in with `omitBankText: false`.
+   */
+  public get omitBankText(): boolean {
+    return this._omitBankText;
+  }
+
+  /**
    * Execute a GraphQL operation by POSTing {query, variables} to the base URL.
    * @param query - GraphQL operation source (opaque string to this layer).
    * @param variables - Variables map passed verbatim under the 'variables' key.

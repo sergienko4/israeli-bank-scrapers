@@ -13,6 +13,14 @@ Raised from `>= 22.14.0` in 9.0.0. Enforced by the `engines` field, so npm warns
 
 ## Release notes
 
+### Unreleased - Shape callback throws and GraphQL errors omit the bank's text
+
+**Impact:** Behavior
+
+A shape callback that throws now fails as `shape <callback> threw: <ErrorClass>`, naming only the error class, because a parse error can quote the bank's answer. A GraphQL reply that lists errors now fails as `graphql errors [<operation>]: error message omitted`, including the login probe; the bank's first error message is kept only when the bank's transport sets `omitBankText: false`. Error types, recovery decisions and successful calls are unchanged.
+
+**What to do:** Read `errorType` and `errorMessage`, and do not match on the bank's wording in these messages.
+
 ### 10.1.0 - Warm-start tokens are bound to the bank and account
 
 **Impact:** Behavior

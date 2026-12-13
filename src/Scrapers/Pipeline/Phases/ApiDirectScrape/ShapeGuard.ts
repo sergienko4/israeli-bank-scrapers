@@ -15,18 +15,26 @@
  * reshaping dispatch, and a throw there is a programming error rather than an
  * unusable response.
  *
- * <p>The callbacks that vet or consume a bank answer (body checks and the
- * response-session patch) use {@link guardAnswerCallback}, which converts a throw
- * the same way but carries the error class, never the thrown message.
+ * <p>A thrown message can quote the bank's answer (a refusal envelope's fields,
+ * a parse error's excerpt), so no guard carries it: every converted failure
+ * names the callback and the error class, and the debug log gets only the
+ * message's length. The callbacks that vet or consume a bank answer (body checks
+ * and the response-session patch) use {@link guardAnswerCallback}, whose failure
+ * carries no shape-guard mark.
  */
 
 import { ScraperErrorTypes } from '../../../Base/ErrorTypes.js';
+import { getDebug } from '../../Logging/Debug.js';
 import { errorNameOf, toError } from '../../Types/ErrorUtils.js';
-import type { Procedure } from '../../Types/Procedure.js';
+import { redactErrorMessage } from '../../Types/PiiRedactor.js';
+import type { IProcedureFailure, Procedure } from '../../Types/Procedure.js';
 import { fail, succeed } from '../../Types/Procedure.js';
 
+const LOG = getDebug(import.meta.url);
+
 /**
- * Turn a caught shape throw into the phase's typed failure.
+ * Turn a caught callback throw into a typed failure naming the callback and the
+ * error class, never the thrown message.
  *
  * <p>Normalising through `toError` also contains a non-`Error` throw: a
  * `Symbol` throws a second time when interpolated, which would escape the catch
@@ -34,10 +42,23 @@ import { fail, succeed } from '../../Types/Procedure.js';
  *
  * @param name - Callback identity carried by the failure message.
  * @param error - The caught value.
- * @returns A `Generic` failure naming the callback that threw.
+ * @returns A `Generic` failure naming the callback and the error class.
  */
-function shapeThrew<T>(name: string, error: unknown): Procedure<T> {
-  const failure = fail(ScraperErrorTypes.Generic, `shape ${name} threw: ${toError(error).message}`);
+function callbackThrew(name: string, error: unknown): IProcedureFailure {
+  const errorName = errorNameOf(error);
+  const errorMessage = redactErrorMessage(toError(error).message);
+  LOG.debug({ shape: name, errorName, errorMessage, message: 'shape callback threw' });
+  return fail(ScraperErrorTypes.Generic, `shape ${name} threw: ${errorName}`);
+}
+
+/**
+ * Turn a caught shape throw into the phase's typed failure.
+ * @param name - Callback identity carried by the failure message.
+ * @param error - The caught value.
+ * @returns A `Generic` failure naming the callback, marked as a shape throw.
+ */
+function shapeThrew(name: string, error: unknown): IProcedureFailure {
+  const failure = callbackThrew(name, error);
   return { ...failure, shapeGuardFailure: true };
 }
 
@@ -77,23 +98,8 @@ export function guardShapeProcedure<T>(name: string, invoke: () => Procedure<T>)
 }
 
 /**
- * Turn a caught throw from a callback that reads a bank answer into a typed
- * failure naming the callback and the error class, never the thrown message.
- *
- * <p>The message of a throw raised while reading an answer (a parse error, say)
- * can quote that answer, so unlike {@link shapeThrew} it is not carried.
- * @param name - Callback identity carried by the failure message.
- * @param error - The caught value.
- * @returns A `Generic` failure naming the callback and the error class.
- */
-function answerCallbackThrew<T>(name: string, error: unknown): Procedure<T> {
-  const kind = errorNameOf(error);
-  return fail(ScraperErrorTypes.Generic, `shape ${name} threw: ${kind}`);
-}
-
-/**
  * Run one `Procedure`-returning callback that reads a bank answer (a body
- * check or a response-session patch) under the redacting boundary.
+ * check or a response-session patch) under the same boundary.
  *
  * <p>The converted failure is a plain `Generic` one, so `shouldRecoverSession`
  * does not treat it as auth-shaped: a warm per-request session does not re-login
@@ -108,6 +114,6 @@ export function guardAnswerCallback<T>(name: string, invoke: () => Procedure<T>)
   try {
     return invoke();
   } catch (error) {
-    return answerCallbackThrew(name, error);
+    return callbackThrew(name, error);
   }
 }
