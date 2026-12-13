@@ -1,7 +1,7 @@
 /**
  * Config for the CI-policy gate suites.
  *
- * The 29 files under `src/Tests/Policy/` assert invariants about GitHub
+ * The files under `src/Tests/Policy/` assert invariants about GitHub
  * workflows, release policy, CI scripts and dependency-update policy. They are
  * not product unit tests: they never import the scrapers, they read the repo
  * as text, and a failure means "the guardrail drifted", not "the pipeline
