@@ -146,6 +146,8 @@ builds is published:
   even from such a run; that release is left unpublished, `Release completed`
   fails, and [Recovering a missed publish](#recovering-a-missed-publish)
   publishes it.
+- `Append upgrade notes` checks out the release's tag, not the run's ref, so
+  the notes it adds to a release of `main` are `main`'s.
 - The `publish` job and the docs `build` job restore no Actions cache. Any
   job that runs on `main` can save cache entries, and a restored entry is
   unpacked before the build starts, so both build on a clean runner.

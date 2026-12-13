@@ -50,7 +50,7 @@ permissions:
 # Job DAG:
 #
 #   release-please ─┬─→ stamp-compatibility (if a release PR exists)
-#                   ├─→ upgrade-notes (if release_created)
+#                   ├─→ upgrade-notes (if release_created, from its tag)
 #                   └─→ publish       (if release_created, on main only)
 #
 # No validate job — PR checks already passed before merge.
@@ -158,6 +158,8 @@ jobs:
   # release-please writes the changelog (what changed); this adds the part a
   # consumer actually needs on upgrade (whether they must do anything). Runs
   # only for real releases — a `force_publish` dispatch has no tag to edit.
+  # The notes come from the release's tag: release-please always releases
+  # `main`, but a run dispatched on another branch checks that branch out.
   upgrade-notes:
     name: Append upgrade notes
     needs: [release-please]
@@ -169,6 +171,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
           # Tags let the selector include only the newest release's sentinel
           # entries, never a pending note when re-rendering an old release.
           fetch-depth: 0

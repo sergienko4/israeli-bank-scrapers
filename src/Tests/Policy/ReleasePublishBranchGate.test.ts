@@ -9,13 +9,13 @@
  * the run started on.
  *
  * <p>Unguarded, a run on a feature branch would publish that branch to npm,
- * with provenance, under a release cut from `main`; `force_publish` would
- * publish a branch with no release at all; and a dispatched docs run would
- * deploy a branch's site. A run on another ref also uses that ref's copy of
- * these files, so the guards stop a mistaken dispatch, not a hostile branch:
- * the environments' deployment-branch rules are the binding control, so the
- * jobs that ship must name them. The guards keep the workflow from trying,
- * and keep a refused attempt red.
+ * with provenance, under a release cut from `main`, and add that branch's
+ * upgrade notes to it; `force_publish` would publish a branch with no release
+ * at all; and a dispatched docs run would deploy a branch's site. A run on
+ * another ref also uses that ref's copy of these files, so the guards stop a
+ * mistaken dispatch, not a hostile branch: the environments' deployment-branch
+ * rules are the binding control, so the jobs that ship must name them. The
+ * guards keep the workflow from trying, and keep a refused attempt red.
  *
  * <p>The jobs that publish also build on a clean runner. A restored Actions
  * cache is unpacked before `npm ci` or `pip install` runs, and any job on
@@ -34,6 +34,8 @@
  *   RPB-5  neither workflow restores an Actions cache, composites included
  *   RPB-6  `publish` and `deploy` run in the environments whose
  *          deployment-branch rules bind them
+ *   RPB-7  the upgrade notes come from the release's tag, whatever ref the
+ *          run started on
  */
 
 import { spawnSync } from 'node:child_process';
@@ -52,11 +54,14 @@ const DOCS_FILE = 'docs.yml';
 
 const MAIN = 'refs/heads/main';
 const BRANCH = 'refs/heads/feature';
-const TAG = 'refs/tags/v9.9.9';
+/** The tag release-please names when it cuts a release. */
+const RELEASE_TAG = 'v9.9.9';
+const TAG = `refs/tags/${RELEASE_TAG}`;
 
 /** The `if:` fragment that marks the step refusing a forced publish. */
 const FORCE_INPUT = 'inputs.force_publish';
 const RELEASE_ACTION = 'googleapis/release-please-action@';
+const CHECKOUT_ACTION = 'actions/checkout@';
 /** The step in `release-complete` that fails unless `publish` succeeded. */
 const PUBLISH_RESULT_VAR = 'PUBLISH_RESULT';
 
@@ -364,6 +369,40 @@ function environmentOf(job: IJob): string {
   return environment?.name ?? '';
 }
 
+/**
+ * Whether a step checks the repository out.
+ *
+ * @param step - The step.
+ * @returns True for `actions/checkout`.
+ */
+function isCheckout(step: IStep): boolean {
+  return (step.uses ?? '').startsWith(CHECKOUT_ACTION);
+}
+
+/**
+ * The ref a checkout step takes.
+ *
+ * @param step - The checkout step.
+ * @param context - What its `with:` can read.
+ * @returns The ref; empty when the step takes the run's own.
+ */
+function refOf(step: IStep, context: IGhaContext): string {
+  const ref = step.with?.ref;
+  return typeof ref === 'string' ? evaluateValue(ref, context) : '';
+}
+
+/**
+ * What `upgrade-notes` reads on a branch run during which release-please cut
+ * a release of `main`.
+ *
+ * @returns The job-level context.
+ */
+function branchReleaseContext(): IGhaContext {
+  const outputs = { release_created: 'true', tag_name: RELEASE_TAG, version: '9.9.9' };
+  const needs = { 'release-please': { result: 'success', outputs } };
+  return { needs, status: jobStatus(needs, false), github: { ref: BRANCH } };
+}
+
 describe('ReleasePublishBranchGate', () => {
   it.each(SCENARIOS)('[RPB-1] $label', scenario => {
     const verdict = verdictOf(scenario);
@@ -430,5 +469,14 @@ describe('ReleasePublishBranchGate', () => {
     const job = jobOf(file, key);
     const named = environmentOf(job);
     expect(named).toBe(environment);
+  });
+
+  it('[RPB-7] UpgradeNotes_OnABranchRunThatCutARelease_ShouldRenderFromTheTag', () => {
+    const context = branchReleaseContext();
+    const job = jobOf(RELEASE_FILE, 'upgrade-notes');
+    const checkouts = (job.steps ?? []).filter(isCheckout);
+    const refs = checkouts.map(step => refOf(step, context));
+    const isRun = runsUnder(job, context);
+    expect({ isRun, refs }).toEqual({ isRun: true, refs: [RELEASE_TAG] });
   });
 });
