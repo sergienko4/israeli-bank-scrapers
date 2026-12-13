@@ -62,7 +62,7 @@ export type IBackfillPlan = IBackfillAsk | IBackfillRefusal;
  * Resuming at `oldest - 1` would step straight over the rows the cap withheld
  * and lose them permanently — the exact silent loss this module exists to
  * close. Re-asking the boundary day instead re-serves rows we already hold, and
- * {@link dropOverlap} — a multiset difference on raw row identity — spends one
+ * {@link trackOverlap} — a multiset difference on raw row identity — spends one
  * held copy per re-served row, so only the withheld ones survive.
  *
  * <p>End of day, not start of day, because not every consumer of this bound is

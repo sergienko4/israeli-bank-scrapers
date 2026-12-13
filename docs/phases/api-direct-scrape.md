@@ -125,11 +125,11 @@ Bank response text is omitted by default. The scrape shape carries that policy
 to `omitBankResponseText`, which replaces failed customer (including secondary
 identity), balance, and transaction call messages with the call name and HTTP
 status, or error type when no status is available. A bank whose replies never
-quote the customer may opt in with `omitBankText: false`. A native HTTP scrape
-failure also needs the transport's `omitBankText: false`; the API-direct flag
-alone controls the scrape-layer sanitiser and login extracts. Local dispatch and
-hydration failures keep their diagnostic message. The failure type remains
-available for recovery; successful calls are unchanged.
+quote the customer may opt in with `omitBankText: false`. A native HTTP or
+GraphQL error scrape failure also needs the transport's `omitBankText: false`;
+the API-direct flag alone controls the scrape-layer sanitiser and login
+extracts. Local dispatch and hydration failures keep their diagnostic message.
+The failure type remains available for recovery; successful calls are unchanged.
 
 ## Session recovery
 
@@ -152,6 +152,24 @@ that declares `fallbackOnFail` would turn that 401 into a degraded success,
 which this mode does not recover — even though the per-request mode recognises
 that degrade as auth-shaped (`authRejected`). A whole-scrape shape should
 therefore leave `fallbackOnFail` off its balance step.
+
+## Run bounds — accounts and rows
+
+The bank's replies decide how much work a scrape does, so two ceilings stop a
+broken or hostile provider from growing it without limit. Neither publishes a
+partial scrape as a whole one.
+
+- **Accounts per run — 100.** `iterateAccounts`
+  (`ApiDirectScrapeAccountWalk.ts`) refuses a longer account list before any
+  per-account call and fails the scrape with a `Generic` error naming the cap.
+  A card issuer's cards are its accounts here, so this bounds them too.
+- **Rows per walk — 100,000.** `fetchPaginated` halts a walk that already holds
+  more than `MAX_PAGINATED_ROWS` rows while another page is on offer. It keeps
+  what it holds and reports `rowCeiling`, which the
+  [coverage audit](../observability/coverage-audit.md) counts as loss
+  (`paginationStoppedEarly`). A final page that crosses the line still
+  completes the walk. The cap is per walk; backfill runs a bounded number of
+  walks per account.
 
 ## Per-bank shape extractors
 
@@ -362,13 +380,13 @@ The decision itself is one function, `planBackfill` (`Mediator/Scrape/WindowBack
 4. The stance cannot be narrowed. The reason comes from `BACKFILL_EXCLUSION` (`Types/WindowNarrowing.ts`), a map over `UnbackfillableStance` rather than a branch, so adding a stance is a compile error instead of a bank that silently drops out.
 5. `MAX_BACKFILL_ASKS` (12, one per month of the longest supported window) has been reached.
 
-Otherwise the next bound is the **end of the oldest day held** — inclusive, so that day is asked for again. The exclusive bound this replaced (the day _before_ the oldest row) assumed provider truncation is day-aligned. It is not: a bank that caps by row count can hand back the first `N` rows of a day and withhold the rest, and a bound set before that day makes those withheld rows unreachable for good. Re-asking the day costs the rows already held being re-served, which `dropOverlap` removes below.
+Otherwise the next bound is the **end of the oldest day held** — inclusive, so that day is asked for again. The exclusive bound this replaced (the day _before_ the oldest row) assumed provider truncation is day-aligned. It is not: a bank that caps by row count can hand back the first `N` rows of a day and withhold the rest, and a bound set before that day makes those withheld rows unreachable for good. Re-asking the day costs the rows already held being re-served, which `trackOverlap` removes below.
 
 **The loop's termination guarantee survives that change:** if the re-ask yields nothing genuinely new, `oldest` stays where it was, the same bound is derived again, and a bound that does not move strictly backwards stops the walk. No separate zero-progress counter is needed. The bound is set to the _end_ of the day rather than its start because one bank — Leumi — encodes the bound as an instant (RFC 1123) rather than a date; for every other bank both render identically under `YYYYMMDD`.
 
 One case stays out of reach by construction: a **single day holding more rows than the provider's page cap**. No date bound can split a day, so narrowing cannot recover it. That is a reporting problem, not a narrowing one.
 
-Providers answer in whole periods, so a narrowed request routinely re-serves rows the previous one already delivered. `dropOverlap` (`Mediator/Scrape/RawOverlap.ts`) removes them, returning an `IOverlapResult` from an `IOverlapArgs` bundle. It is a **multiset** difference on the raw row, not a set difference: a row is dropped only while an unconsumed byte-identical copy is still held. Two genuinely distinct purchases can serialize identically — same day, same merchant, same amount — and a set difference would delete one of them silently. This is narrower than [duplicate collapse](#duplicate-collapse-opt-in-and-only-when-redundancy-is-proven) on purpose: there the redundancy is the provider's and needs a declared key; here we caused it by asking twice, so identity is the whole test.
+Providers answer in whole periods, so a narrowed request routinely re-serves rows the previous one already delivered. `trackOverlap` (`Mediator/Scrape/RawOverlap.ts`) removes them. It builds one `OverlapCollapse` per walk, which returns an `IOverlapResult` for each reply; `trackAccountOverlap` starts the one each account's backfill walk carries across its rounds. The collapse counts each held row once (`countCopy`, `Mediator/Scrape/Multiset.ts`), as the walk's held rows grow, so its cost stays linear in the rows held rather than re-counting them on every reply. It is a **multiset** difference on the raw row, not a set difference: a row is dropped only while an unconsumed byte-identical copy is still held. Two genuinely distinct purchases can serialize identically — same day, same merchant, same amount — and a set difference would delete one of them silently. This is narrower than [duplicate collapse](#duplicate-collapse-opt-in-and-only-when-redundancy-is-proven) on purpose: there the redundancy is the provider's and needs a declared key; here we caused it by asking twice, so identity is the whole test.
 
 The coverage assessment runs **per account**, not per page, and on the raw rows before the start-window trims them. Per page it would fire on almost every page of every card issuer by construction — an August page cannot reach a February start — and after trimming it would be circular, since trimming is precisely what guarantees nothing predates the start.
 
@@ -376,7 +394,7 @@ For a quiet `windowEnd` account whose rows genuinely stop short of `startDate`, 
 
 A shape may also walk backwards on its own, using a cap the bank states in the response — [Hapoalim](../banks/hapoalim.md#truncated-transaction-windows) does. A shape-level walk is the more precise of the two where a bank declares a cap, because it never spends the probe request on a quiet account; the generic loop is the floor beneath every bank that declares nothing.
 
-The two do **not** compose safely by default, and it is worth being blunt about why. A shape walk reaches past `startDate` on its own, so the window afterwards assesses as `covered` and `planBackfill` asks for nothing — the generic loop is masked. Anything the shape walk lost is therefore lost for the run. That is not a reason to remove either mechanism; it is the reason a shape that walks its own pages must declare `pagesMayOverlap: true`, which makes each page boundary an inclusive re-ask joined by `dropOverlap` (see [Hapoalim](../banks/hapoalim.md#truncated-transaction-windows)). A shape that walks pages under an exclusive boundary and declares nothing is silently trusting its own walk to be lossless.
+The two do **not** compose safely by default, and it is worth being blunt about why. A shape walk reaches past `startDate` on its own, so the window afterwards assesses as `covered` and `planBackfill` asks for nothing — the generic loop is masked. Anything the shape walk lost is therefore lost for the run. That is not a reason to remove either mechanism; it is the reason a shape that walks its own pages must declare `pagesMayOverlap: true`, which makes each page boundary an inclusive re-ask joined by `trackOverlap` (see [Hapoalim](../banks/hapoalim.md#truncated-transaction-windows)). A shape that walks pages under an exclusive boundary and declares nothing is silently trusting its own walk to be lossless.
 
 Two limits are worth stating plainly, because neither raises an error:
 
@@ -398,11 +416,11 @@ A canary (`WindowDeclaredCanary.test.ts`) keeps the cross-bank contract from dri
 
 ## Duplicate collapse — opt-in, and only when redundancy is proven
 
-`fetchPaginated` joins pages with a `PageMerge` — a two-argument function over the accumulated rows and the page just fetched. Its default is `concatPages` (`Strategy/Fetch/Pagination.ts`), which appends blindly, so under that default a provider that ignores the cursor and re-serves a page emits every row on it twice. A shape declaring `pagesMayOverlap: true` gets `buildOverlapMerge` (`Mediator/Scrape/OverlapMerge.ts`) instead, which runs each page through `dropOverlap` against the rows already held — the same multiset difference the backfill re-ask uses, applied at every page boundary rather than once at the end. PayBox solves the problem a third way, inside its own cursor logic.
+`fetchPaginated` filters each page through a `PageMerge` — a two-argument function over the rows already held and the page just fetched that returns the page rows to keep. The paginator appends them to one accumulator in place rather than copying the accumulator per page. Its default is `keepEveryRow` (`Strategy/Fetch/Pagination.ts`), which keeps the whole page, so under that default a provider that ignores the cursor and re-serves a page emits every row on it twice. A shape declaring `pagesMayOverlap: true` gets `buildOverlapMerge` (`Mediator/Scrape/OverlapMerge.ts`) instead, which runs each page through one `trackOverlap` collapse built for the walk — the same multiset difference the backfill re-ask uses, applied at every page boundary rather than once at the end, with each held row counted once. PayBox solves the problem a third way, inside its own cursor logic.
 
 The paginator also halts on a **repeated cursor**: if a provider hands back the cursor it was just given, the walk stops and keeps what it has rather than spinning to `MAX_PAGES`. The guard is cursor identity and not accumulator length on purpose — Yahav walks month chunks and an empty month is legitimate, so a length-based guard would truncate it at the first quiet month.
 
-`MAX_PAGES` behind it is a runaway backstop, not a budget, and is sized so it cannot fire on legitimate work. That sizing matters because of which end it truncates: month-chunked shapes walk **oldest-first**, so a walk cut short at the ceiling loses the most **recent** months — and the window guardrails would not report it, because they assert the old end of the range against `startDate`. At 300 a month-chunked walk spans 25 years, beyond any Israeli bank's retention, while a genuine non-terminating walk still stops. A ceiling halt is always a WARN naming the reason and the row count.
+`MAX_PAGES` behind it is a runaway backstop, not a budget, and is sized so it cannot fire on legitimate work. That sizing matters because of which end it truncates: month-chunked shapes walk **oldest-first**, so a walk cut short at the ceiling loses the most **recent** months — and the window guardrails would not report it, because they assert the old end of the range against `startDate`. At 300 a month-chunked walk spans 25 years, beyond any Israeli bank's retention, while a genuine non-terminating walk still stops. A ceiling halt is always a WARN naming the reason and the row count. A second ceiling bounds the rows a walk holds rather than the pages it fetches — see [Run bounds](#run-bounds-accounts-and-rows).
 
 `collapseDuplicates` (`Mediator/Scrape/TxnDedup.ts`) is the generic mechanism, and it is **off unless a shape declares `transactions.dedupKeyFields`**. `refineTxns` passes an `IDedupArgs` (`txns`, `keyFields`, `label`) and receives an `IDedupResult` (`kept`, `collapsed`, `collisions`). **No bank declares a key today**, so behaviour is unchanged for all of them.
 

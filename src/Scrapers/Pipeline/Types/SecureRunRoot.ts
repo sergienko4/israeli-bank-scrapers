@@ -1,11 +1,13 @@
 /**
  * Secure provisioning for the forensic runs root.
  *
- * <p>On POSIX the default root lives under a shared temp directory, so a
- * predictable path can be pre-created by another local user. Every missing
- * component is created one at a time and must end up as a real directory owned
- * by the current user with no group/other access before forensic data is
- * written into it. Unsafe existing paths fail closed.
+ * <p>The default root has a random name per process, so another local user
+ * cannot create it in advance; a `RUNS_ROOT` the operator sets may still be
+ * predictable. On POSIX every missing component is created one at a time and
+ * must end up as a real directory owned by the current user with no
+ * group/other access before forensic data is written into it. Unsafe existing
+ * paths fail closed. Windows has no POSIX owner or mode bits, so none of these
+ * checks run there; the folder's ACLs decide who can read it.
  */
 
 import * as fs from 'node:fs';
@@ -215,9 +217,11 @@ function provisionRoot(target: string): true {
 
 /**
  * Provision a private runs root before the run folder is created under it.
+ * Without a POSIX uid (Windows) the root is only resolved: no ownership or
+ * mode check runs.
  * @param root - Configured runs root.
  * @returns Canonical root once every component is a real, private, user-owned
- *   directory.
+ *   directory; on Windows, the resolved root.
  */
 function ensurePrivateRunRoot(root: string): RunRootPath {
   if (UID === undefined) return path.resolve(root) as RunRootPath;

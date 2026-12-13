@@ -5,6 +5,7 @@
 
 import { ScraperErrorTypes } from '../../Base/ErrorTypes.js';
 import type { ScraperCredentials, ScraperOptions } from '../../Base/Interface.js';
+import { OTP_CREDS_FIELD } from '../Mediator/ApiDirectCall/ApiDirectCallActions.shared.js';
 import { checkCredentialRules } from '../Mediator/ApiDirectCall/Flow/RequiredCreds.js';
 import { MAX_ENCODED_CHARS } from '../Mediator/ApiDirectCall/PersistentAuthEnvelope.js';
 import type { Procedure } from '../Types/Procedure.js';
@@ -28,6 +29,12 @@ const LONG_FIELD_LIMITS: Readonly<Record<string, number>> = {
   deviceSignature: MAX_DEVICE_SIGNATURE_LENGTH,
   otpLongTermToken: MAX_TOKEN_LENGTH,
 };
+
+/** The `typeof` a supplied credential value must have. */
+type CredentialKind = 'string' | 'function';
+
+/** Credential fields that hold a callback rather than text. */
+const CALLBACK_FIELDS: ReadonlySet<string> = new Set([OTP_CREDS_FIELD]);
 
 /**
  * Read the length cap for one credential field.
@@ -146,6 +153,49 @@ function validCredentialLengths(credentials: ScraperCredentials): Procedure<true
 }
 
 /**
+ * Read the value type one credential field must have.
+ * @param field - Credential field name.
+ * @returns 'function' for a callback field, otherwise 'string'.
+ */
+function kindFor(field: string): CredentialKind {
+  return CALLBACK_FIELDS.has(field) ? 'function' : 'string';
+}
+
+/**
+ * Whether one supplied credential field holds the wrong type of value.
+ * @param entry - Field name and value.
+ * @returns True when a value other than null or undefined is not its field's kind.
+ */
+function isMistypedEntry(entry: [string, unknown]): boolean {
+  const [field, value] = entry;
+  if (value === undefined || value === null) return false;
+  return typeof value !== kindFor(field);
+}
+
+/**
+ * Refuse a credential field holding the wrong type of value, such as an
+ * object or an array that would otherwise skip the length caps.
+ * @param credentials - Caller credentials.
+ * @returns Success, or a typed failure naming the field only.
+ */
+function validCredentialTypes(credentials: ScraperCredentials): Procedure<true> {
+  const mistyped = Object.entries(credentials).find(isMistypedEntry);
+  if (mistyped === undefined) return succeed(true);
+  const [field] = mistyped;
+  return fail(ScraperErrorTypes.Generic, `${field} must be a ${kindFor(field)}`);
+}
+
+/**
+ * Refuse a mistyped credential field, then an oversized one.
+ * @param credentials - Caller credentials.
+ * @returns Success, or the first typed failure.
+ */
+function validCredentialValues(credentials: ScraperCredentials): Procedure<true> {
+  const types = validCredentialTypes(credentials);
+  return types.success ? validCredentialLengths(credentials) : types;
+}
+
+/**
  * Run the option checks in order, stopping at the first failure.
  * @param options - Scraper options.
  * @returns The first failure, or false when all pass.
@@ -188,8 +238,8 @@ function credentialFailure(
 ): Procedure<true> | false {
   const required = requiredFailure(credentials, policy);
   if (required !== false) return required;
-  const lengths = validCredentialLengths(credentials);
-  return lengths.success ? false : lengths;
+  const values = validCredentialValues(credentials);
+  return values.success ? false : values;
 }
 
 /**

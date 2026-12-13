@@ -9,7 +9,7 @@
  * Spec: pipeline-decoupling-master-2026-05-28 / phase-6 / spec.txt §1.
  */
 
-import { graphemeCount } from './CommonHelpers.js';
+import { lengthTag } from './CommonHelpers.js';
 import { isPiiRedactionDisabled, type PiiCategory, type PiiHintString } from './Types.js';
 
 /** Name strategy descriptor — registered in the Facade. */
@@ -23,8 +23,7 @@ export const CATEGORY: PiiCategory = 'name';
 function redact(value: string): PiiHintString {
   if (isPiiRedactionDisabled()) return value as PiiHintString;
   if (value.length === 0) return '' as PiiHintString;
-  const n = graphemeCount(value);
-  return `<name:${String(n)}>` as PiiHintString;
+  return lengthTag('name', value);
 }
 
 export { redact, redact as redactName };

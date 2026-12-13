@@ -13,7 +13,7 @@
  */
 
 import type { Brand } from '../../Types/Brand.js';
-import { toError } from '../../Types/ErrorUtils.js';
+import { errorNameOf } from '../../Types/ErrorUtils.js';
 import type { IDriverCtx } from './ApiDirectScrapeTypes.js';
 import type { IExtractAccountsArgs } from './IApiDirectScrapeShape.js';
 
@@ -138,20 +138,46 @@ function discover(
   args: IExtractAccountsArgs,
 ): number | string {
   try {
-    return count(args);
+    return runCounter(count, args);
   } catch (error) {
     return failureReason('countDiscovered threw', error);
   }
 }
 
 /**
+ * Run the shape's counter and accept only a number from it.
+ *
+ * <p>The counter is typed to return a number, but a cast over bank JSON can
+ * hand back a string or an array. A string would be taken for a failure
+ * reason and an array formatted into one, so either would carry text a bank
+ * chose into the warning.
+ * @param count - The shape's counter.
+ * @param args - The bundle handed to the shape's extractor.
+ * @returns The count, or why it cannot be used.
+ */
+function runCounter(
+  count: (args: IExtractAccountsArgs) => number,
+  args: IExtractAccountsArgs,
+): number | string {
+  const discovered: unknown = count(args);
+  if (typeof discovered === 'number') return discovered;
+  return 'countDiscovered returned no number';
+}
+
+/**
  * Name a caught throw by type, never by message (which may carry PII).
+ *
+ * <p>The thrower sets an error's `name` as freely as its message, so only a
+ * known error class is named. Reading the name cannot throw either: an error
+ * whose name getter throws another such error would otherwise escape both
+ * catch blocks of this report.
  * @param prefix - What failed, as this module names it.
  * @param error - The caught value.
  * @returns The attribution string.
  */
 function failureReason(prefix: string, error: unknown): string {
-  return `${prefix} ${toError(error).name}`;
+  const errorName = errorNameOf(error);
+  return `${prefix} ${errorName}`;
 }
 
 /**

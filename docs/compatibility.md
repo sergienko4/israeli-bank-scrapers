@@ -13,6 +13,46 @@ Raised from `>= 22.14.0` in 9.0.0. Enforced by the `engines` field, so npm warns
 
 ## Release notes
 
+### Unreleased - The default forensic run root is random per process
+
+**Impact:** Behavior
+
+With `FORENSIC_TRACE=true` and no `RUNS_ROOT`, run folders now go under `<os tmpdir>/israeli-bank-scrapers-<uuid>/runs`, where `<uuid>` is random and drawn once per process, instead of the fixed `<os tmpdir>/israeli-bank-scrapers-<uid>/runs`. Another local user can no longer create that folder in advance and make every traced scrape fail. Runs in one process share the folder, and each new process gets a new one. A `RUNS_ROOT` you set is used as before.
+
+**What to do:** Set `RUNS_ROOT` to keep traces in one place.
+
+### Unreleased - A scrape is capped at 100 accounts and 100,000 rows per walk
+
+**Impact:** Behavior
+
+A scrape whose bank lists more than 100 accounts (cards, for a card issuer) now fails with a `Generic` error, `accounts cap 100 exceeded`, before any per-account call, instead of walking every account. A transactions walk that already holds more than 100,000 rows stops asking for further pages and keeps what it has. That account's window coverage is then `lowerBoundReached` with the `paginationStoppedEarly` caveat, or `unproven` if the walk never reached the start date; it is never `covered`. Both limits are runaway backstops, set above normal use.
+
+**What to do:** None. If a scrape fails with `accounts cap 100 exceeded`, open an issue.
+
+### Unreleased - Auth rejections are retried at most once per scrape
+
+**Impact:** Behavior
+
+After a 401 or 403, a bank that signs its requests with a header refreshes the session and retries the call. That now happens at most once per scrape, whether the refresh worked or not. A later 401 or 403 in the same scrape is returned as is, with no refresh, no further `onAuthFlowComplete` call and no retry, and a warning is logged. Cold logins were already limited to one per scrape, so the number of SMS codes a scrape can send does not change. Banks that never retry a rejected call are unchanged.
+
+**What to do:** None. If a scrape now fails on a 401 or 403, start a new scrape.
+
+### Unreleased - Credentials that are not strings are refused
+
+**Impact:** Behavior
+
+The public boundary now refuses a credential field whose value is not a string, such as an array, an object, a number or a boolean, with a GENERIC failure `<field> must be a string`, before the credential enricher or any bank request runs. `otpCodeRetriever` must be a function (`otpCodeRetriever must be a function`). A field set to `null` or `undefined` still counts as absent. Before, such a value skipped the length caps and could reach a bank request at any size.
+
+**What to do:** Pass each credential as a string or leave it out, and pass `otpCodeRetriever` as a function.
+
+### Unreleased - Shape callback throws and GraphQL errors omit the bank's text
+
+**Impact:** Behavior
+
+A shape callback that throws now fails as `shape <callback> threw: <ErrorClass>`, naming only the error class, because a parse error can quote the bank's answer. A GraphQL reply that lists errors now fails as `graphql errors [<operation>]: error message omitted`, including the login probe; the bank's first error message is kept only when the bank's transport sets `omitBankText: false`. Error types, recovery decisions and successful calls are unchanged.
+
+**What to do:** Read `errorType` and `errorMessage`, and do not match on the bank's wording in these messages.
+
 ### 10.1.0 - Warm-start tokens are bound to the bank and account
 
 **Impact:** Behavior

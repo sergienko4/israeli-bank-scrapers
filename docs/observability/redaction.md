@@ -10,6 +10,7 @@
 | Category                            | Example before → after                         | Why we keep the survivor                                           |
 | ----------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------ |
 | Account / card / Israeli ID / phone | `12-170-[REDACTED-DIGITS-6]` → `***6789`       | Last-4 lets us correlate across phases without showing the full id |
+| Login codes (`card6Digits`, `num`)  | `918273` → `[REDACTED]`                        | A last-4 hint would show 4 of the 6 digits                         |
 | Cardholder / customer name          | `דני משהו` → `<name:8>` (length tag)           | Length distinguishes spoof attempts                                |
 | Merchant description                | `סופר-פארם רמת גן` → `<merchant:14>`           | Length helps reproduce the bug shape                               |
 | Transaction amount                  | `-247.50` → `-***`                             | Sign preserved for credit/debit distinction                        |
@@ -17,6 +18,11 @@
 | URLs                                | host + path preserved; PII query keys redacted | Lets us correlate to the bank endpoint without leaking ids         |
 | HTML response text                  | text nodes + `value` attributes scrubbed       | Captured response structure remains useful for debugging           |
 | Anything unrecognized               | `[REDACTED]` (default-deny)                    | Fail closed when in doubt                                          |
+
+Length tags (`<name:N>`, `<merchant:N>`, and `<msg:N>` for bank error text) all
+come from one helper, `lengthTag` (`Types/PiiRedactor/CommonHelpers.ts`), which
+stops counting at 1000 graphemes. A longer value reads `<name:1000+>`: counting
+stops there, however long the value is.
 
 ## The censor function
 
@@ -50,14 +56,13 @@ interaction flow.
 | unset / `false` / any other value  | `getRunFolder` returns `''`. No run folder, file log or HTTP dumps. **Default.**                                                                        |
 | `true` (trimmed, case-insensitive) | Writes `pipeline.log` and `network/*.json` in the run folder under `RUNS_ROOT`. Failed CI runs route the bundle to the access-controlled private store. |
 
-The default run root is `<os tmpdir>/israeli-bank-scrapers-<uid>/runs`; set
-`RUNS_ROOT` explicitly to keep a different location. The per-user segment
-(POSIX UID; Windows temp is already per-user) keeps one user's private `0700`
-root from blocking another user of a shared `/tmp`. The run, network and
-sub-step directories are created with mode `0700`, and `pipeline.log` with
-mode `0600`. This replaces the old literal `C:\tmp\runs` default, which
-created a `C:\tmp\runs` directory under the current working directory on
-macOS and Linux.
+The default run root is `<os tmpdir>/israeli-bank-scrapers-<uuid>/runs`. The
+`<uuid>` is random and drawn once per process, so another local user cannot
+create the root in advance and block traced runs; each process writes under a
+new folder, so set `RUNS_ROOT` to keep traces in one place. On POSIX the run,
+network and sub-step directories are created with mode `0700`, and
+`pipeline.log` with mode `0600`. Windows ignores these modes, so the folder's
+ACLs decide who can read the traces.
 
 `FORENSIC_TRACE` is decoupled from `LOG_LEVEL` (pino verbosity only) and `CI`
 (OTP / Telegram). Set it explicitly when triaging a failure:

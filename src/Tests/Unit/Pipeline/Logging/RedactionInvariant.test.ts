@@ -61,6 +61,18 @@ const HEADER_NAMES = [
   'content-type',
 ] as const;
 
+/** A six-digit login code, such as a card's first digits or a user code. */
+const LOGIN_CODE = '918273';
+
+/** Every three-digit run of the login code; a hint showing one reveals too much. */
+const LOGIN_CODE_RUNS = ['918', '182', '827', '273'] as const;
+
+/** A phone hint keeps its last four digits by design; a phone is not a login secret. */
+const DIGIT_HINT_KEYS: ReadonlySet<string> = new Set(['phoneNumber']);
+
+/** Credential keys whose hint must not show any run of a login code. */
+const CODE_SECRET_KEYS = CREDENTIAL_KEYS.filter((key): boolean => !DIGIT_HINT_KEYS.has(key));
+
 /** Names collected from the registered bank configs. */
 interface IConfigFacts {
   readonly carrySlots: readonly string[];
@@ -282,6 +294,30 @@ function leakedMarkers(
   return Object.values(markers).filter(marker => output.includes(marker));
 }
 
+/**
+ * Read one field of the single JSON log line.
+ * @param output - Serialized log output.
+ * @param path - Keys from the line's root to the field.
+ * @returns The field value as logged.
+ */
+function loggedField(output: string, path: readonly string[]): string {
+  let node: unknown = JSON.parse(output);
+  for (const key of path) node = (node as Readonly<Record<string, unknown>>)[key];
+  return JSON.stringify(node);
+}
+
+/**
+ * Log the login code under one credential key and collect what leaks.
+ * @param key - Credential key.
+ * @returns Runs of the code found in the top-level and nested hints.
+ */
+function revealedCodeRuns(key: string): readonly string[] {
+  const top = logRedacted({ [key]: LOGIN_CODE });
+  const nested = logRedacted({ credentials: { [key]: LOGIN_CODE } });
+  const hints = [loggedField(top, [key]), loggedField(nested, ['credentials', key])];
+  return hints.flatMap((hint): string[] => LOGIN_CODE_RUNS.filter(run => hint.includes(run)));
+}
+
 const FACTS = configFacts();
 const CREDENTIAL_MARKERS = markersFor(CREDENTIAL_KEYS);
 const CARRY_MARKERS = markersFor(FACTS.carrySlots);
@@ -308,6 +344,11 @@ describe('redaction invariant', () => {
     const output = logRedacted({ credentials: CREDENTIAL_MARKERS });
     const leaked = leakedMarkers(output, CREDENTIAL_MARKERS);
     expect(leaked).toEqual([]);
+  });
+
+  it.each(CODE_SECRET_KEYS)('shows no three digits of a login code under %s', key => {
+    const revealed = revealedCodeRuns(key);
+    expect(revealed).toEqual([]);
   });
 
   it('censors every carry slot registered by a bank config', () => {

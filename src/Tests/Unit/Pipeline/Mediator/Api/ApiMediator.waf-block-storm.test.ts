@@ -255,4 +255,13 @@ describe('ApiMediator — refresh re-entrancy guard', () => {
     await buildMediator(rejected, tally).apiPost(TEST_URL_TAG, {});
     expect(tally.refreshes).toBe(1);
   });
+
+  it('does not charge the re-mint cap for a call replayed during recovery', async () => {
+    const tally: ITally = { fetches: 0, refreshes: 0 };
+    const rejected = fail(ScraperErrorTypes.Generic, MSG_401);
+    const mediator = buildMediator(rejected, tally);
+    await mediator.recoverSession();
+    await mediator.apiPost(TEST_URL_TAG, {});
+    expect(tally.refreshes).toBe(2);
+  });
 });

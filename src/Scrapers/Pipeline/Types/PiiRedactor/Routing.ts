@@ -19,13 +19,15 @@ export const PATH_TAIL_TO_CATEGORY: Readonly<Partial<Record<string, PiiCategory>
   accountId: 'account',
   bankAccountNum: 'account',
   iorId: 'account',
-  cardSuffix: 'card',
   last4Digits: 'card',
   cardUniqueId: 'card',
   cardUniqueID: 'card',
   CardId: 'card',
-  card6Digits: 'card',
-  num: 'account',
+  // Login codes redact in full: a last-four hint shows four of six digits.
+  // `cardSuffix` carries the card's six login digits in a login body.
+  card6Digits: 'token',
+  cardSuffix: 'token',
+  num: 'token',
   MisparZihuy: 'israeliId',
   israeliId: 'israeliId',
   phoneNumber: 'phone',

@@ -21,6 +21,8 @@ const MODULE_PATH = fileURLToPath(import.meta.url);
 const HERE = path.dirname(MODULE_PATH);
 const PIPELINE_ROOT = path.join(HERE, '..', '..', '..', '..', 'Scrapers', 'Pipeline');
 const BOUNDARY = path.join('Types', 'Environment.ts');
+/** The default root's folder: a fixed prefix and a random UUID. */
+const RANDOM_RUNS_SEGMENT = /^israeli-bank-scrapers-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/u;
 
 /**
  * Every `.ts` file under the Pipeline tree, relative to its root.
@@ -196,14 +198,15 @@ describe('Pipeline environment boundary', () => {
     expect(offenders).toStrictEqual([]);
   });
 
-  it('places the default runs root under a per-user temp directory', () => {
+  it('places the default runs root in a random folder under the temp directory', () => {
     const env = readEnvironment({});
+    const folder = path.dirname(env.runsRoot);
+    const parent = path.dirname(folder);
+    const leaf = path.basename(env.runsRoot);
     const tempRoot = os.tmpdir();
-    const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-    const segment =
-      uid === undefined ? 'israeli-bank-scrapers' : `israeli-bank-scrapers-${String(uid)}`;
-    const expected = path.join(tempRoot, segment, 'runs');
-    expect(env.runsRoot).toBe(expected);
+    expect([parent, leaf]).toEqual([tempRoot, 'runs']);
+    const name = path.basename(folder);
+    expect(name).toMatch(RANDOM_RUNS_SEGMENT);
   });
 
   it('applies each run’s privacy setting independently', () => {

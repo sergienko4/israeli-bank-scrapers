@@ -40,6 +40,7 @@ import {
   fetchInitial,
   type IWalkState,
   planFor,
+  trackAccountOverlap,
   validateRequestPlan,
 } from './ApiDirectScrapeWalkRounds.js';
 
@@ -81,8 +82,8 @@ export interface ICollectedRows {
    * How the account's pagination ended, worst round winning.
    *
    * <p>`exhausted` means the planned cursor walk completed without a detected
-   * halt; it does not prove provider retention. `cursorRepeat` and
-   * `pageCeiling` may leave rows unseen. `predicateStop` is caller-controlled,
+   * halt; it does not prove provider retention. `cursorRepeat`, `pageCeiling`
+   * and `rowCeiling` may leave rows unseen. `predicateStop` is caller-controlled,
    * so the independent date audit decides whether it stopped late enough.
    */
   readonly termination: PaginationTermination;
@@ -194,12 +195,13 @@ export async function collectAccountRows<TAcct, TCursor>(
  * Seed the walk state from the initial page and the caller's window end.
  * @param a - Per-account context.
  * @param first - The initial page.
- * @returns State for the first backfill round.
+ * @returns State for the first backfill round, with the walk's overlap collapse.
  */
 function seedWalk<TAcct, TCursor>(
   a: IAcctCtx<TAcct, TCursor>,
   first: IPaginatedWalk<object>,
 ): IWalkState {
   const end = a.ctx.windowEnd;
-  return { rows: first.items, end, attempt: 0, termination: first.termination };
+  const overlap = trackAccountOverlap(a);
+  return { rows: first.items, end, attempt: 0, termination: first.termination, overlap };
 }

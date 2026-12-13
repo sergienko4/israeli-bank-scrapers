@@ -5,6 +5,7 @@
 
 import { ScraperErrorTypes } from '../../../Base/ErrorTypes.js';
 import overlayHeaders from '../../Strategy/Fetch/HeaderOverlay.js';
+import type { INativeFetchOptions } from '../../Strategy/Fetch/NativeFetchOptions.js';
 import { emptyAnswer } from '../../Strategy/Fetch/StatusPolicy.js';
 import type { Procedure } from '../../Types/Procedure.js';
 import { fail, isOk, succeed } from '../../Types/Procedure.js';
@@ -18,6 +19,12 @@ import type {
 
 /** Empty header map — shared singleton for callers with no extras. */
 const NO_EXTRA_HEADERS: Record<string, string> = Object.freeze({});
+
+/** Replaces the bank's GraphQL error text unless the bank opted in to it. */
+const OMITTED_ERROR_REASON = 'error message omitted';
+
+/** The transport's bank-text policy; anything but an explicit `false` omits. */
+type BankTextPolicy = Pick<INativeFetchOptions, 'omitBankText'>;
 
 /** Status metadata owned by one query attempt, never inferred from bank payloads. */
 interface IQueryOutcome {
@@ -99,6 +106,19 @@ function firstErrorMessage(errors: readonly IGraphQLError[]): string {
 }
 
 /**
+ * Label a GraphQL error list under the transport's bank-text policy.
+ * @param errors - Error list from the envelope (empty when absent).
+ * @param policy - The transport's bank-text policy.
+ * @returns '' when there is no error, the bank's first message when the bank
+ *   opted in, otherwise the fixed omission reason.
+ */
+function envelopeErrorLabel(errors: readonly IGraphQLError[], policy: BankTextPolicy): string {
+  const message = firstErrorMessage(errors);
+  if (message.length === 0 || policy.omitBankText === false) return message;
+  return OMITTED_ERROR_REASON;
+}
+
+/**
  * Matches the operation name in `query X`, `mutation X`, `subscription X`.
  */
 const OPERATION_NAME_RE = /\b(?:query|mutation|subscription)\s+([A-Za-z_]\w*)/u;
@@ -157,7 +177,7 @@ function operationLabel(operation: string): string {
 
 /**
  * Fail-helper for GraphQL envelopes with non-empty error list.
- * @param label - First error message label.
+ * @param label - Error label from {@link envelopeErrorLabel}.
  * @param operation - GraphQL operation name ('' when anonymous).
  * @returns Procedure failure.
  */
@@ -181,12 +201,16 @@ function envelopeMissingDataFail<T>(operation: string): Procedure<T> {
  * Unwrap a GraphQL envelope to a Procedure payload.
  * @param envelope - Raw GraphQL response object.
  * @param operation - GraphQL operation name ('' when anonymous).
+ * @param policy - The transport's bank-text policy for the error label.
  * @returns Procedure with unwrapped data.
  */
-function unwrapGraphql<T>(envelope: IGraphQLEnvelope<T>, operation: string): Procedure<T> {
-  const errors = envelope.errors ?? [];
-  const errorLabel = firstErrorMessage(errors);
-  if (errorLabel.length > 0) return envelopeErrorFail<T>(errorLabel, operation);
+function unwrapGraphql<T>(
+  envelope: IGraphQLEnvelope<T>,
+  operation: string,
+  policy: BankTextPolicy,
+): Procedure<T> {
+  const label = envelopeErrorLabel(envelope.errors ?? [], policy);
+  if (label.length > 0) return envelopeErrorFail<T>(label, operation);
   if (envelope.data === undefined) return envelopeMissingDataFail<T>(operation);
   return succeed(envelope.data);
 }
@@ -245,7 +269,7 @@ async function fireQuery<T>(args: IFireQueryArgs): Promise<Procedure<T>> {
   if (!isOk(envelopeProc)) return envelopeProc;
   if (outcome.hasEmptyStatus) return emptyAnswer<T>();
   const operation = operationName(args.queryString);
-  return unwrapGraphql<T>(envelopeProc.value, operation);
+  return unwrapGraphql<T>(envelopeProc.value, operation, args.deps.graphqlStrategy);
 }
 
 export { fireGet, firePost, fireQuery, NO_EXTRA_HEADERS };

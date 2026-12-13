@@ -360,8 +360,9 @@ that callers who care about completeness map its codes into their own
 vocabulary. This is that mapping, kept on the coverage side so the paginator
 stays ignorant of window verdicts.
 
-Only `cursorRepeat` and `pageCeiling` are loss — the walk gave up on its own
-terms while the provider was still offering more. The other two are not:
+Only `cursorRepeat`, `pageCeiling` and `rowCeiling` are loss — the walk gave
+up on its own terms while the provider was still offering more. The other two
+are not:
 
 - `exhausted` is the historical name for normal completion without a detected
   halt. It may mean the provider returned no further cursor, or that a finite
@@ -464,13 +465,14 @@ distinguish "the planned walk completed" from "we hit our own page ceiling" —
 and those two mean opposite things about pagination integrity.
 
 It now returns an `IPaginatedWalk<TItem>`: the `items`, plus a
-`PaginationTermination` naming the exit. Four exits exist —
+`PaginationTermination` naming the exit. Five exits exist —
 
 | `PaginationTermination` | The walk stopped because                |
 | ----------------------- | --------------------------------------- |
 | `exhausted`             | its planned cursor sequence completed   |
 | `cursorRepeat`          | the cursor stopped advancing            |
 | `pageCeiling`           | a scraper-owned page ceiling fired      |
+| `rowCeiling`            | the scraper-owned row ceiling fired     |
 | `predicateStop`         | the caller's stop predicate asked it to |
 
 A page whose `nextCursor` is `false` normally maps to `exhausted`: no abnormal
@@ -481,11 +483,12 @@ instead. PayBox uses this to distinguish an empty provider page (`exhausted`),
 a re-served or stalled page (`cursorRepeat`), and its local wallet safety cap
 (`pageCeiling`).
 
-Neither `cursorRepeat` nor `pageCeiling` says the provider's data ran out.
-`cursorRepeat` records a non-advancing cursor; `pageCeiling` says one of
-**our** bounds fired — the generic `MAX_PAGES` guard or a shape-specific safety
-cap such as PayBox's. Either leaves the window unproven because the walk was
-abandoned before normal completion.
+None of `cursorRepeat`, `pageCeiling` or `rowCeiling` says the provider's data
+ran out. `cursorRepeat` records a non-advancing cursor; `pageCeiling` says one
+of **our** bounds fired — the generic `MAX_PAGES` guard or a shape-specific
+safety cap such as PayBox's; `rowCeiling` says the walk already held more than
+`MAX_PAGINATED_ROWS` rows while another page was on offer. Each leaves the
+window unproven because the walk was abandoned before normal completion.
 
 `predicateStop` is neither. It is the shape's own "we have enough" rule, so it
 reports sufficiency rather than loss — see [Which pagination endings count as

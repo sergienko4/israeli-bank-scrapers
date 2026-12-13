@@ -29,6 +29,19 @@ const LOG = getDebug(import.meta.url);
  */
 const MAX_PAGES = 300;
 
+/**
+ * Most rows one walk may hold and still ask for another page.
+ *
+ * The page ceiling bounds how many requests a walk makes, not what each page
+ * carries, so a provider serving oversized pages could otherwise grow the held
+ * rows without limit. Past this many the walk halts the way it does at the page
+ * ceiling: it keeps what it holds and reports `rowCeiling`, which the coverage
+ * audit counts as loss. It is checked only while another page is on offer, so a
+ * walk whose final page crosses the line still completes. The cap applies per
+ * walk, and the backfill loop runs a bounded number of walks per account.
+ */
+const MAX_PAGINATED_ROWS = 100_000;
+
 /** A single page plus its next cursor and optional explicit terminal evidence. */
 interface IPage<TItem, TCursor> {
   readonly items: readonly TItem[];
@@ -46,7 +59,8 @@ interface IPage<TItem, TCursor> {
  * It is not proof about provider retention. Callers that care about data
  * completeness map these codes to their own vocabulary.
  */
-type PaginationTermination = 'exhausted' | 'cursorRepeat' | 'pageCeiling' | 'predicateStop';
+type PaginationTermination =
+  'exhausted' | 'cursorRepeat' | 'pageCeiling' | 'rowCeiling' | 'predicateStop';
 
 /** Everything one paginated walk produced: the rows, and how it ended. */
 interface IPaginatedWalk<TItem> {
@@ -58,6 +72,7 @@ interface IPaginatedWalk<TItem> {
 const HALT_MESSAGE = Object.freeze({
   cursorRepeat: 'cursor repeated — the walk stopped making progress',
   pageCeiling: `page ceiling ${String(MAX_PAGES)} reached`,
+  rowCeiling: `row ceiling ${String(MAX_PAGINATED_ROWS)} exceeded`,
 });
 
 /** A termination that ends the walk abnormally, mid-cursor. */
@@ -73,18 +88,21 @@ interface IFetchPaginatedArgs<TItem, TCursor> {
    */
   readonly stop: (acc: readonly TItem[]) => Procedure<boolean>;
   /**
-   * How a fetched page joins what is already held. Defaults to concatenation.
+   * Which of a fetched page's rows join the walk. Defaults to all of them.
    *
    * A shape whose cursor re-asks a boundary inclusively — the only way to
    * recover rows a row-count cap withheld mid-day — receives rows it already
-   * holds, and declares a merge that drops them.
+   * holds, and declares a merge that keeps only the fresh ones. The walk
+   * appends whatever it returns, so `held` is the live accumulator: read it
+   * during the call, never keep it, and never return it.
    */
   readonly merge?: (held: readonly TItem[], incoming: readonly TItem[]) => readonly TItem[];
 }
 
 /** Internal recursion state — carries the accumulator, cursor and pages spent. */
 interface IPaginationState<TItem, TCursor> {
-  readonly acc: readonly TItem[];
+  /** Rows kept so far, appended in place rather than copied per page. */
+  readonly acc: TItem[];
   readonly cursor: TCursor | false;
   readonly page: number;
   /** Serialized cursors this walk has already handed back. */
@@ -93,20 +111,43 @@ interface IPaginationState<TItem, TCursor> {
 }
 
 /**
- * Default page merge — plain concatenation.
+ * Default page merge — every row the page carried joins the walk.
  *
  * Exported so a caller that must supply a merge unconditionally can name this
  * one rather than reimplement it.
  *
- * @param held - Rows already accumulated.
+ * @param _held - Rows already accumulated; not consulted.
  * @param incoming - Rows the new page carried.
- * @returns Every row, in walk order.
+ * @returns Every row of the page, in walk order.
  */
-export function concatPages<TItem>(
-  held: readonly TItem[],
+export function keepEveryRow<TItem>(
+  _held: readonly TItem[],
   incoming: readonly TItem[],
 ): readonly TItem[] {
-  return [...held, ...incoming];
+  return incoming;
+}
+
+/**
+ * Append the rows of a page that the merge keeps, in place.
+ *
+ * Bounded by the count read before the first push: spreading a page into one
+ * `push` call overflows the stack on a large page, and walking a merge result
+ * that aliases the accumulator would never end.
+ *
+ * @param args - Caller-supplied merge, if any.
+ * @param acc - The walk's accumulator, extended in place.
+ * @param incoming - Rows the new page carried.
+ * @returns The same accumulator, now holding the kept rows too.
+ */
+function appendKept<TItem, TCursor>(
+  args: IFetchPaginatedArgs<TItem, TCursor>,
+  acc: TItem[],
+  incoming: readonly TItem[],
+): TItem[] {
+  const kept = (args.merge ?? keepEveryRow)(acc, incoming);
+  const count = kept.length;
+  for (let index = 0; index < count; index += 1) acc.push(kept[index]);
+  return acc;
 }
 
 /**
@@ -121,10 +162,10 @@ function advance<TItem, TCursor>(
   state: IPaginationState<TItem, TCursor>,
   page: IPage<TItem, TCursor>,
 ): IPaginationState<TItem, TCursor> {
-  const mergedAcc = (args.merge ?? concatPages)(state.acc, page.items);
+  const acc = appendKept(args, state.acc, page.items);
   const termination = page.nextCursor === false ? page.termination : undefined;
   const seen = nextSeen(state.seen, page.nextCursor);
-  return { acc: mergedAcc, cursor: page.nextCursor, page: state.page + 1, seen, termination };
+  return { acc, cursor: page.nextCursor, page: state.page + 1, seen, termination };
 }
 
 /**
@@ -166,6 +207,7 @@ function haltCode<TItem, TCursor>(
 ): HaltCode | false {
   if (isCursorRepeat(next.cursor, state.seen)) return 'cursorRepeat';
   if (next.page >= MAX_PAGES) return 'pageCeiling';
+  if (next.acc.length > MAX_PAGINATED_ROWS) return 'rowCeiling';
   return false;
 }
 

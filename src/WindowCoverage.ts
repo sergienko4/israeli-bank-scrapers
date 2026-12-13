@@ -27,9 +27,9 @@
  * was unavailable. All are recorded during the walk; none is inferred later.
  *
  * `paginationStoppedEarly` means the paginated walk gave up while the provider
- * was still offering rows: it repeated a cursor or hit its page ceiling. A
- * shape's own "we have enough" stop does not raise this because sufficiency is
- * judged independently by the start-date test.
+ * was still offering rows: it repeated a cursor, or hit its page or row
+ * ceiling. A shape's own "we have enough" stop does not raise this because
+ * sufficiency is judged independently by the start-date test.
  */
 export type WindowCaveat =
   | 'paginationStoppedEarly'

@@ -9,8 +9,14 @@
  * Spec: pipeline-decoupling-master-2026-05-28 / phase-6 / spec.txt §1.
  */
 
-import type { PiiCountInt } from './Types.js';
+import type { PiiCountInt, PiiHintString } from './Types.js';
 import { REDACTED_HINT } from './Types.js';
+
+/** Longest value a length tag reports exactly; anything longer reads `1000+`. */
+const MAX_TAGGED_GRAPHEMES = 1000;
+
+/** Count label of a value longer than the cap. */
+const OVER_CAP_LABEL = `${String(MAX_TAGGED_GRAPHEMES)}+`;
 
 /**
  * PII regex set applied to free-form literal text content (not
@@ -41,14 +47,33 @@ export function buildSegmenter(): Intl.Segmenter {
 }
 
 /**
- * Count Unicode graphemes in a string using Intl.Segmenter (correct
- * for Hebrew, emoji, and combining marks).
+ * Count Unicode graphemes, stopping one past `limit`. The loop counts up
+ * to `limit`; a grapheme still waiting after it makes the count
+ * `limit + 1`. Pulling one grapheme at a time, instead of building an
+ * array of them all, reads at most `limit + 1` of a huge value.
  * @param input - String to measure.
- * @returns Grapheme count.
+ * @param limit - Largest count the caller needs exactly.
+ * @returns Grapheme count, at most `limit + 1`.
  */
-export function graphemeCount(input: string): PiiCountInt {
-  if (input.length === 0) return 0 as PiiCountInt;
-  const segmenter = buildSegmenter();
-  const segments = segmenter.segment(input);
-  return Array.from(segments).length as PiiCountInt;
+function graphemeCount(input: string, limit: number): PiiCountInt {
+  const cursor = buildSegmenter().segment(input)[Symbol.iterator]();
+  let count = 0;
+  let step = cursor.next();
+  for (; !step.done && count < limit; step = cursor.next()) count += 1;
+  if (!step.done) count += 1;
+  return count as PiiCountInt;
+}
+
+/**
+ * Length tag such as `<msg:12>`: the grapheme count of a redacted value
+ * (correct for Hebrew, emoji and combining marks). A value longer than
+ * the cap reads `<msg:1000+>`.
+ * @param kind - Tag name, e.g. `msg`, `name` or `merchant`.
+ * @param input - Raw value to measure.
+ * @returns The length tag.
+ */
+export function lengthTag(kind: string, input: string): PiiHintString {
+  const count = graphemeCount(input, MAX_TAGGED_GRAPHEMES);
+  if (count > MAX_TAGGED_GRAPHEMES) return `<${kind}:${OVER_CAP_LABEL}>` as PiiHintString;
+  return `<${kind}:${String(count)}>` as PiiHintString;
 }

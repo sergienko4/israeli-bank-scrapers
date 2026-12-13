@@ -3,6 +3,7 @@
  */
 
 import { ScraperErrorTypes } from '../../../Base/ErrorTypes.js';
+import { getDebug } from '../../Logging/Debug.js';
 import { toErrorMessage } from '../../Types/ErrorUtils.js';
 import type { Procedure } from '../../Types/Procedure.js';
 import { fail, isOk, preferTerminalFailure } from '../../Types/Procedure.js';
@@ -10,6 +11,19 @@ import isAuthRejectedFailure from './ApiMediator.authReject.js';
 import { getSessionWarmOp, setRawAuthOp, setSessionWarmOp } from './ApiMediator.state.js';
 import type { IMediatorState } from './ApiMediator.types.js';
 import type { ITokenResolver } from './ITokenResolver.js';
+
+const LOG = getDebug(import.meta.url);
+
+/**
+ * Re-mints that auth rejections may start in one run.
+ *
+ * <p>One: a second rejection means the bank refused a session this run has
+ * already re-minted. Re-arming again repeats a full login, or, once the
+ * strategy's cold-login budget is spent, re-installs the same bearer, re-fires
+ * the recovery hook and retries. The mediator lives for one run, so the count
+ * is per run.
+ */
+const MAX_COLD_REMINTS_PER_RUN = 1;
 
 /**
  * Bundled args for `retryOn401Op` (keeps the signature single-line).
@@ -61,7 +75,7 @@ async function safeMintOp(state: IMediatorState, mint: ResolverMint): MintProced
   try {
     return await mint(state.resolver);
   } catch (error) {
-    const message = toErrorMessage(error as Error);
+    const message = toErrorMessage(error);
     return fail(ScraperErrorTypes.Generic, `token resolver threw: ${message}`);
   }
 }
@@ -186,6 +200,33 @@ async function rearmAfterAuthRejection(state: IMediatorState): Promise<IRearmOut
 }
 
 /**
+ * Refuse a re-mint once the run has spent its cap. Logged because the caller
+ * only sees the bank's rejection, with no sign that a cap intervened.
+ * @returns False.
+ */
+function refuseColdRemint(): false {
+  const meta = { cap: MAX_COLD_REMINTS_PER_RUN };
+  LOG.warn(meta, 'Re-mint cap reached — returning the auth rejection as is');
+  return false;
+}
+
+/**
+ * Take one of the run's re-mints for an auth rejection.
+ *
+ * <p>A call made while a re-mint is in flight is refused by the re-entrancy
+ * guard anyway, so it is not charged. That keeps the explicit
+ * `recoverSession`, whose login can replay a rejected call, off the count.
+ * @param state - Mediator state.
+ * @returns True when a re-mint may start; it is then counted.
+ */
+function claimColdRemint(state: IMediatorState): boolean {
+  if (state.isRefreshing) return false;
+  if (state.coldRemints >= MAX_COLD_REMINTS_PER_RUN) return refuseColdRemint();
+  state.coldRemints += 1;
+  return true;
+}
+
+/**
  * Run a request once, and on an auth rejection refresh and retry once.
  *
  * <p>This is the *mainline* recovery path: every `apiPost`/`apiGet`/`apiQuery`
@@ -199,7 +240,9 @@ async function rearmAfterAuthRejection(state: IMediatorState): Promise<IRearmOut
  * A failed refresh answers with the original rejection, except when the
  * refresh itself ended in a terminal edge or integrity refusal.
  * A bank whose policy turns `rearmOnReject` off (a cookie session) gets the
- * rejection back at once: no refresh, no second login, no retry.
+ * rejection back at once: no refresh, no second login, no retry. So does any
+ * rejection after the run's one re-mint ({@link MAX_COLD_REMINTS_PER_RUN}),
+ * whether that re-mint worked or not.
  * @param args - Bundled mediator-state + fire-callable.
  * @returns Procedure from the first or second attempt, or the refresh's block.
  */
@@ -207,6 +250,7 @@ async function retryOn401Op<T>(args: IRetryOn401Args<T>): Promise<Procedure<T>> 
   const first = await args.fire();
   if (!isUnauthorizedFailure(first)) return first;
   if (!args.state.rearmOnReject) return first;
+  if (!claimColdRemint(args.state)) return first;
   const rearm = await rearmAfterAuthRejection(args.state);
   if (rearm.isRearmed) return args.fire();
   return preferTerminalFailure(rearm.refreshed, first);

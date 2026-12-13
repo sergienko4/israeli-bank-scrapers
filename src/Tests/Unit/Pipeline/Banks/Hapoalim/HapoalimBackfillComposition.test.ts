@@ -103,10 +103,11 @@ class WalkDidNotTerminateError extends Error {}
 /**
  * Run the shape's own walk to exhaustion, joining pages the way production does.
  *
- * The shape declares `pagesMayOverlap`, so the collection loop joins pages with
- * {@link buildOverlapMerge} rather than concatenating. Reaching for the same
- * function here keeps this a test of the real composition: were the declaration
- * dropped, or the merge changed, this walk would double the boundary rows.
+ * The shape declares `pagesMayOverlap`, so the collection loop appends only the
+ * rows {@link buildOverlapMerge} finds fresh rather than every row. Reaching for
+ * the same function here keeps this a test of the real composition: were the
+ * declaration dropped, or the merge changed, this walk would double the
+ * boundary rows.
  *
  * @returns Every row the walk gathered, in arrival order.
  */
@@ -116,7 +117,8 @@ function walkShape(): readonly object[] {
   let gathered: readonly object[] = [];
   for (let step = 0; step <= BANK_ROWS.length; step += 1) {
     const extracted = extractAt(cursor);
-    gathered = merge(gathered, extracted.items);
+    const kept = merge(gathered, extracted.items);
+    gathered = [...gathered, ...kept];
     if (extracted.nextCursor === false) return gathered;
     cursor = extracted.nextCursor;
   }
@@ -226,7 +228,8 @@ function walkSplitDay(): readonly object[] {
     const body = serveSplitDay(cursor);
     const pageArgs = argsFor(body, cursor);
     const extracted = txnsExtractPage(pageArgs);
-    gathered = merge(gathered, extracted.items);
+    const kept = merge(gathered, extracted.items);
+    gathered = [...gathered, ...kept];
     if (extracted.nextCursor === false) return gathered;
     cursor = extracted.nextCursor;
   }

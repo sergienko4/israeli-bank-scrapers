@@ -91,6 +91,46 @@ function argsWithFailingGraphql(): IFireQueryArgs {
   return raw as unknown as IFireQueryArgs;
 }
 
+/** A bank-sized GraphQL error text; none of it may reach a default failure. */
+const BANK_ERROR_TEXT = `card declined (PII-MARKER ${'x'.repeat(10_240)})`;
+
+/**
+ * Build fireQuery args whose GraphQL strategy answers with one envelope error.
+ * @param omitBankText - The strategy's bank-text policy, or undefined for none.
+ * @returns Cast fireQuery args.
+ */
+function argsWithEnvelopeError(omitBankText?: boolean): IFireQueryArgs {
+  const envelope = succeed({ errors: [{ message: BANK_ERROR_TEXT }] });
+  /**
+   * Answer every query with the error envelope.
+   * @returns The envelope procedure.
+   */
+  const query = (): Promise<Procedure<unknown>> => Promise.resolve(envelope);
+  const deps = { graphqlStrategy: { query, omitBankText } };
+  const queryString = 'query Movements { movements { id } }';
+  const raw = { deps, queryString, variables: {}, rawAuth: '', extraHeaders: {} };
+  return raw as unknown as IFireQueryArgs;
+}
+
+/** How each bank-text policy renders the first GraphQL error. */
+const ENVELOPE_TEXT_CASES = [
+  {
+    policy: 'no declared policy',
+    omitBankText: undefined,
+    expected: 'graphql errors [Movements]: error message omitted',
+  },
+  {
+    policy: 'omitBankText true',
+    omitBankText: true,
+    expected: 'graphql errors [Movements]: error message omitted',
+  },
+  {
+    policy: 'omitBankText false',
+    omitBankText: false,
+    expected: `graphql errors [Movements]: ${BANK_ERROR_TEXT}`,
+  },
+] as const;
+
 describe('ApiMediator.transport query assembly (edge)', () => {
   it('joins with & when the url already has a query string', async () => {
     const { args, captured } = probeGet({
@@ -132,6 +172,15 @@ describe('ApiMediator.transport.fireQuery (edge)', () => {
     const didSucceed = isOk(result);
     expect(didSucceed).toBe(false);
   });
+
+  it.each(ENVELOPE_TEXT_CASES)(
+    'renders the bank error text by its policy: $policy',
+    async ({ omitBankText, expected }) => {
+      const args = argsWithEnvelopeError(omitBankText);
+      const result = await fireQuery(args);
+      expect(result).toMatchObject({ errorMessage: expected, messageOnlyFailure: true });
+    },
+  );
 });
 
 describe('ApiMediator.transport header merge (edge)', () => {

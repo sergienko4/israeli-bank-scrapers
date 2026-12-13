@@ -104,10 +104,10 @@ describe('PAYBOX_API_DIRECT_CALL — flow shape', () => {
     expect(mod.PAYBOX_API_DIRECT_CALL.probe).toBeUndefined();
   });
 
-  it('seeds deviceId16Hex via sha256-prefix-16 + uId via jwt-claim', async () => {
+  it('seeds deviceId16Hex, uId via jwt-claim and a per-run pbSession', async () => {
     const mod = await loadCall();
     const seed = mod.PAYBOX_API_DIRECT_CALL.seedCarryFromCreds;
-    expect(seed).toHaveLength(2);
+    expect(seed).toHaveLength(3);
     expect((seed ?? [])[0]).toEqual({
       field: 'deviceId16Hex',
       bootstrap: { kind: 'sha256-prefix-16', from: 'phoneNumber' },
@@ -123,6 +123,12 @@ describe('PAYBOX_API_DIRECT_CALL — flow shape', () => {
         claim: 'pl.uId',
         optional: true,
       },
+    });
+    // `alwaysBootstrap` draws a fresh id even when credentials name the field.
+    expect((seed ?? [])[2]).toEqual({
+      field: 'pbSession',
+      bootstrap: { kind: 'random-uuid' },
+      alwaysBootstrap: true,
     });
   });
 

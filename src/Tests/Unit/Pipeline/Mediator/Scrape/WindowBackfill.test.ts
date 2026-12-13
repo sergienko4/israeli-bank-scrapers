@@ -46,7 +46,7 @@ describe('planBackfill/asks again', () => {
     expect(plan.shouldAsk).toBe(true);
     // Inclusive on purpose: a row-count cap can cut part-way through a day, so
     // resuming the day before would step over the rows it withheld. The
-    // re-served rows are dropped by raw identity in dropOverlap.
+    // re-served rows are dropped by raw identity in trackOverlap.
     const bound = isSome(plan.nextEnd) ? plan.nextEnd.value : new Date(0);
     const asDay = bankMomentOfInstant(bound).format('YYYY-MM-DD');
     expect(asDay).toBe('2026-04-01');

@@ -26,6 +26,12 @@ const HEADER_SESSION_POLICY: Required<IMediatorAuthPolicy> = {
   wholeScrapeRecovery: false,
 };
 
+/** A fresh mediator has no re-mint in flight and none spent this run. */
+const IDLE_REMINTS: Pick<IMediatorState, 'isRefreshing' | 'coldRemints'> = {
+  isRefreshing: false,
+  coldRemints: 0,
+};
+
 /**
  * Construct the initial frozen-snapshot state for a fresh mediator.
  * @returns Initial state record.
@@ -36,7 +42,7 @@ function makeInitialMediatorState(): IMediatorState {
     resolver: NULL_RESOLVER,
     sessionContext: Object.freeze({}),
     sessionWarm: false,
-    isRefreshing: false,
+    ...IDLE_REMINTS,
     ...HEADER_SESSION_POLICY,
   };
 }

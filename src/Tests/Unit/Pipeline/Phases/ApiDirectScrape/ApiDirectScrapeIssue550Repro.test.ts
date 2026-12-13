@@ -41,6 +41,7 @@ import type { Procedure } from '../../../../../Scrapers/Pipeline/Types/Procedure
 import { fail, succeed } from '../../../../../Scrapers/Pipeline/Types/Procedure.js';
 import { assertHas, assertOk } from '../../../../Helpers/AssertProcedure.js';
 import runScrapeAction from '../../../../Helpers/ScrapeAction.js';
+import throwingGetterError from '../../../../Helpers/ThrowingGetterError.js';
 import { makeMockContext } from '../../Infrastructure/MockFactories.js';
 import { ONEZERO_CASE, PEPPER_CASE } from './ApiDirectScrapeBankShapes.js';
 import { makeRouterBus } from './ApiDirectScrapeRouterBus.js';
@@ -607,6 +608,16 @@ function counterReturning(discovered: number): () => number {
 }
 
 /**
+ * Build a `countDiscovered` stand-in that returns raw JSON as its count, as
+ * an unchecked cast over a bank payload would.
+ * @param value - What the counter returns.
+ * @returns A counter typed as numeric that is not.
+ */
+function counterReturningJson(value: unknown): () => number {
+  return () => value as number;
+}
+
+/**
  * Run Pepper with a chosen `countDiscovered` and collect one log level.
  * @param discovered - What the shape's counter will return.
  * @param level - Which pino level to capture.
@@ -683,6 +694,17 @@ const LEAK_MARKER = 'IL620108000000099999999';
 function counterThrowing(message: string): () => number {
   return () => {
     throw new ScraperError(message);
+  };
+}
+
+/**
+ * Build a `countDiscovered` stand-in that throws the given error.
+ * @param error - The error to throw.
+ * @returns A counter that always throws.
+ */
+function counterThrowingError(error: Error): () => number {
+  return () => {
+    throw error;
   };
 }
 
@@ -802,5 +824,60 @@ describe('Pepper #550 — the reporting warning is bounded and cannot break a ru
     const result = await runWithBrokenWarn(shape, bus);
 
     expect(result.success).toBe(true);
+  });
+
+  it('P550-DIAG-16 a name the thrower set never reaches the log', async () => {
+    // An error's name is set by whoever throws it, so it can carry the same
+    // data a message can. Only a known error class may be logged.
+    const healthy = succeed(PEPPER_CASE.fixtures.balance);
+    const bus = ilsBusWithBalance(healthy);
+    const named = new ScraperError('syn-named-5521');
+    named.name = LEAK_MARKER;
+    const countDiscovered = counterThrowingError(named);
+    const shape = pepperShapeWith({ countDiscovered });
+
+    const lines = await logLinesOf(shape, bus, 'warn');
+
+    const serialised = JSON.stringify(lines);
+    const reason = soleFailureReason(lines);
+    expect(reason).toBe('countDiscovered threw Error');
+    expect(serialised).not.toContain(LEAK_MARKER);
+  });
+
+  it('P550-DIAG-17 a name that cannot be read still cannot fail the scrape', async () => {
+    // Reading the name throws an error whose own name cannot be read either.
+    // Before the fix that carried the throw past both catch blocks of the
+    // report, discarding money the scrape had already fetched.
+    const healthy = succeed(PEPPER_CASE.fixtures.balance);
+    const bus = ilsBusWithBalance(healthy);
+    const inner = throwingGetterError('name');
+    const unreadable = throwingGetterError('name', inner);
+    const countDiscovered = counterThrowingError(unreadable);
+    const shape = pepperShapeWith({ countDiscovered });
+    const phase = runScrapeAction(shape);
+    const context = pepperContext(bus);
+
+    const result = await phase(context);
+
+    expect(result.success).toBe(true);
+  });
+
+  it.each([
+    ['a string', LEAK_MARKER],
+    ['an array', [LEAK_MARKER]],
+  ])('P550-DIAG-18 a count returned as %s never reaches the log', async (_label, value) => {
+    // The counter is typed to return a number, but a cast over bank JSON can
+    // hand back anything. Whatever it returns must not reach the log as text.
+    const healthy = succeed(PEPPER_CASE.fixtures.balance);
+    const bus = ilsBusWithBalance(healthy);
+    const countDiscovered = counterReturningJson(value);
+    const shape = pepperShapeWith({ countDiscovered });
+
+    const lines = await logLinesOf(shape, bus, 'warn');
+
+    const serialised = JSON.stringify(lines);
+    const reason = soleFailureReason(lines);
+    expect(reason).toBe('countDiscovered returned no number');
+    expect(serialised).not.toContain(LEAK_MARKER);
   });
 });
