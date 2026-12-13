@@ -10,6 +10,7 @@
  * does not fall back to the process snapshot.
  */
 
+import { randomUUID } from 'node:crypto';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -20,17 +21,18 @@ import { currentRunScope } from './RunScope.js';
 const TEMP_ROOT = os.tmpdir();
 
 /**
- * Per-user segment for the default runs root. On POSIX the system temp
- * directory is shared, so a `0700` root must be user-specific; Windows temp
- * directories are already per-user.
- * @returns A stable, PII-free directory name for the current user.
+ * Random segment for this process's default runs root. Another local user can
+ * pre-create a fixed name in a shared temp directory and block every traced
+ * run; a random name cannot be known in advance. `ensurePrivateRunRoot`
+ * creates the folder on first use.
+ * @returns A PII-free directory name, new for each process.
  */
 function defaultRunsSegment(): string {
-  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-  return uid === undefined ? 'israeli-bank-scrapers' : `israeli-bank-scrapers-${String(uid)}`;
+  const suffix = randomUUID();
+  return `israeli-bank-scrapers-${suffix}`;
 }
 
-/** Resolved per-user segment, kept out of the `path.join` call site. */
+/** This process's random segment, kept out of the `path.join` call site. */
 const DEFAULT_RUNS_SEGMENT = defaultRunsSegment();
 
 /** Default root for per-run artefact folders, overridable via `RUNS_ROOT`. */

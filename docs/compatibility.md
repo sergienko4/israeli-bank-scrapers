@@ -13,6 +13,14 @@ Raised from `>= 22.14.0` in 9.0.0. Enforced by the `engines` field, so npm warns
 
 ## Release notes
 
+### Unreleased - The default forensic run root is random per process
+
+**Impact:** Behavior
+
+With `FORENSIC_TRACE=true` and no `RUNS_ROOT`, run folders now go under `<os tmpdir>/israeli-bank-scrapers-<uuid>/runs`, where `<uuid>` is random and drawn once per process, instead of the fixed `<os tmpdir>/israeli-bank-scrapers-<uid>/runs`. Another local user can no longer create that folder in advance and make every traced scrape fail. Runs in one process share the folder, and each new process gets a new one. A `RUNS_ROOT` you set is used as before.
+
+**What to do:** Set `RUNS_ROOT` to keep traces in one place.
+
 ### Unreleased - A scrape is capped at 100 accounts and 100,000 rows per walk
 
 **Impact:** Behavior

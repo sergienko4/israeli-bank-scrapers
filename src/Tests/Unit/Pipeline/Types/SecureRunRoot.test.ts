@@ -2,17 +2,50 @@
  * The forensic runs root is provisioned component by component: every
  * component must be a real directory owned by the current user, and a
  * group/world-writable or symlinked path fails closed before any log or
- * network capture can be written into it.
+ * network capture can be written into it. The default root has a random name
+ * per process, so a path another user created in advance is never used.
  */
 
 import * as fs from 'node:fs';
-import * as os from 'node:os';
+import os from 'node:os';
 import * as path from 'node:path';
 
+import { jest } from '@jest/globals';
+
+import type * as EnvironmentModuleType from '../../../../Scrapers/Pipeline/Types/Environment.js';
 import ensurePrivateRunRoot from '../../../../Scrapers/Pipeline/Types/SecureRunRoot.js';
+
+type EnvironmentModule = typeof EnvironmentModuleType;
+
+const ENVIRONMENT_MODULE_PATH = '../../../../Scrapers/Pipeline/Types/Environment.js';
 
 /** Base directories created by a case, removed afterwards. */
 const CREATED_DIRS: string[] = [];
+
+/**
+ * Load the environment module afresh, as a new process would.
+ * @returns The newly loaded module.
+ */
+async function loadEnvironment(): Promise<EnvironmentModule> {
+  jest.resetModules();
+  return (await import(ENVIRONMENT_MODULE_PATH)) as EnvironmentModule;
+}
+
+/**
+ * The default runs root a new process picks when its temp directory is
+ * `tempRoot`.
+ * @param tempRoot - Temp directory the module sees while it loads.
+ * @returns The default runs root.
+ */
+async function defaultRootUnder(tempRoot: string): Promise<string> {
+  const tmpdir = jest.spyOn(os, 'tmpdir').mockReturnValue(tempRoot);
+  try {
+    const mod = await loadEnvironment();
+    return mod.readEnvironment({}).runsRoot;
+  } finally {
+    tmpdir.mockRestore();
+  }
+}
 
 /**
  * Create a private temp directory tracked for cleanup.
@@ -152,5 +185,35 @@ DESCRIBE_POSIX('ensurePrivateRunRoot', () => {
     fs.mkdirSync(root, { mode: 0o700 });
     fs.chmodSync(root, 0o700);
     expect(() => ensurePrivateRunRoot(root)).toThrow(/runs root ancestor is not safe/);
+  });
+
+  it('ignores a default root another user created in advance', async () => {
+    const tempRoot = makeTempDir('secure-root-default-');
+    const uid = process.getuid?.();
+    const planted = path.join(tempRoot, `israeli-bank-scrapers-${String(uid)}`);
+    fs.mkdirSync(planted, { mode: 0o700 });
+    fs.chmodSync(planted, 0o777);
+    const root = await defaultRootUnder(tempRoot);
+    const provisioned = ensurePrivateRunRoot(root);
+    const folder = path.dirname(provisioned);
+    const parent = path.dirname(folder);
+    const realTemp = fs.realpathSync(tempRoot);
+    expect(parent).toBe(realTemp);
+    const mode = modeOf(provisioned);
+    expect(mode).toBe(0o700);
+    const plantedEntries = fs.readdirSync(planted);
+    expect(plantedEntries).toEqual([]);
+  });
+});
+
+describe('default runs root', () => {
+  it('draws a new root for each process and keeps it within one', async () => {
+    const first = await loadEnvironment();
+    const second = await loadEnvironment();
+    const firstRoot = first.readEnvironment({}).runsRoot;
+    const secondRoot = second.readEnvironment({}).runsRoot;
+    const sameProcessRoot = first.readEnvironment({}).runsRoot;
+    expect(secondRoot).not.toBe(firstRoot);
+    expect(sameProcessRoot).toBe(firstRoot);
   });
 });

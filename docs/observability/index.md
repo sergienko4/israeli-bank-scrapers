@@ -5,16 +5,16 @@
 The package redacts PII before writing `pipeline.log` or captured
 `network/*.json` bodies. `FORENSIC_TRACE=true` opts into that run folder;
 there are no screenshots or DOM snapshots. The default root is
-`<os tmpdir>/israeli-bank-scrapers-<uid>/runs`, created `0700` with a `0600`
-log file; `RUNS_ROOT` overrides it. The UID segment keeps one user's private
-`0700` root from blocking another user of a shared `/tmp`; on Windows the
-temp directory is already per-user. `ensurePrivateRunRoot` provisions the
-root component by component: each component must be a real directory owned by
-the current user, and a group/world-writable or symlinked path fails closed
-before any forensic data is written. `RUNS_ROOT` must therefore point at a
-private location. On a failed CI job the diagnostics bundle uploads to the
-access-controlled private store, not a public artifact. Keep redaction
-enabled and inspect captures before sharing.
+`<os tmpdir>/israeli-bank-scrapers-<uuid>/runs`, with a random `<uuid>` per
+process, so another local user cannot create it in advance; `RUNS_ROOT`
+overrides it. On POSIX `ensurePrivateRunRoot` provisions the root component
+by component: each folder it creates must end up a real directory owned by
+the current user, and an unsafe path fails closed before any forensic data is
+written. Folders are created `0700` and the log file `0600`. Windows has no
+POSIX owner or mode bits, so none of this applies there. `RUNS_ROOT` must
+therefore point at a private location. On a failed CI job the diagnostics
+bundle uploads to the access-controlled private store, not a public artifact.
+Keep redaction enabled and inspect captures before sharing.
 
 ## In this section
 
