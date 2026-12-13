@@ -33,8 +33,12 @@ interface IWorkflow {
 type JobRow = readonly [string, IWorkflowJob];
 
 const WORKFLOW_PATH = /^\.github\/workflows\/[^/]+\.ya?ml$/u;
-/** The body of each `${{ … }}` expression. */
-const EXPRESSION_RE = /\$\{\{([\s\S]*?)\}\}/gu;
+/**
+ * The body of each `${{ … }}` expression. GitHub's runner ends one at the
+ * first `}}` outside a quoted string, so a `}}` inside one is part of the body.
+ * @see https://github.com/actions/runner/blob/main/src/Sdk/DTObjectTemplating/ObjectTemplating/TemplateReader.cs
+ */
+const EXPRESSION_RE = /\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}/gu;
 /**
  * Each use of the `secrets` context, in any case, as GitHub matches it.
  * Group 1 is the secret a `.NAME` reads.

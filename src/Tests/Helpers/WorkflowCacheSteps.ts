@@ -6,7 +6,11 @@
  * run, and any job that runs on `main` can save an entry. A job that must
  * not trust such an entry must restore none. A composite is expanded with
  * its inputs resolved, so a cache input it passes on is judged by the value
- * the inner action receives.
+ * the inner action receives. A caller's `${{ … }}` is evaluated first. One
+ * the evaluator cannot read, such as a `matrix` value, or one that calls a
+ * status function such as `failure()`, whose result depends on the steps
+ * before it, makes the input {@link UNKNOWN}, which every check counts as a
+ * cache turned on.
  */
 
 import { join } from 'node:path';
@@ -14,7 +18,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 
 import type { IGhaStatus } from './GhaExpression.js';
-import { evaluateValue } from './GhaExpression.js';
+import { evaluateValue, namesStatusFunction } from './GhaExpression.js';
 import { readRepoFile } from './RepoFiles.js';
 
 /** The parts of a step these helpers read. */
@@ -30,7 +34,13 @@ interface IAction {
   readonly runs?: { readonly steps?: readonly ICacheStep[] };
 }
 
-type Inputs = Readonly<Record<string, string>>;
+/**
+ * Stands for an input whose value the evaluator cannot know. It is in no
+ * list of values that turn a cache off.
+ */
+const UNKNOWN = Symbol('unknown input');
+
+type Inputs = Readonly<Record<string, string | typeof UNKNOWN>>;
 
 /** `actions/cache` and its `restore` sub-action; `save` restores nothing. */
 const RESTORE_ACTION_RE = /^actions\/cache(?:\/restore)?@/u;
@@ -38,6 +48,9 @@ const RESTORE_ACTION_RE = /^actions\/cache(?:\/restore)?@/u;
 const LOCAL_ACTION_RE = /^[$.]\//u;
 /** A `with:` value that reads the composite's own inputs. */
 const READS_INPUTS_RE = /\$\{\{[\s\S]*\binputs\./u;
+/** Each input a value reads by name; group 1 is the name. */
+const INPUT_NAME_RE = /\binputs\.([\w-]+)/gu;
+const EXPRESSION_START = '${{';
 const SETUP_NODE = 'actions/setup-node@';
 /**
  * The `cache` values that restore nothing. setup-node fails on a `cache` of
@@ -63,19 +76,79 @@ function loadAction(uses: string): IAction {
 }
 
 /**
+ * A `${{ … }}` value as a step sees it where nothing earlier has failed. A
+ * status function's result depends on the steps before it, so a value that
+ * calls one is {@link UNKNOWN}.
+ *
+ * @param text - The value.
+ * @param inputs - The composite inputs it can read.
+ * @returns The string it evaluates to, or {@link UNKNOWN}.
+ */
+function evaluateRunning(
+  text: string,
+  inputs: Readonly<Record<string, string>>,
+): string | typeof UNKNOWN {
+  if (namesStatusFunction(text)) return UNKNOWN;
+  return evaluateValue(text, { needs: {}, status: RUNNING, inputs });
+}
+
+/**
+ * One input as the runner passes it: a string, with a `${{ … }}` in it
+ * evaluated where the caller wrote it.
+ *
+ * @param value - The caller's `with:` value, or the input's default.
+ * @returns The string, or {@link UNKNOWN} when the evaluator cannot read it
+ *   or it reads the job's status.
+ */
+function inputValue(value: unknown): string | typeof UNKNOWN {
+  if (value === UNKNOWN) return UNKNOWN;
+  const text = String(value);
+  if (!text.includes(EXPRESSION_START)) return text;
+  try {
+    return evaluateRunning(text, {});
+  } catch {
+    return UNKNOWN;
+  }
+}
+
+/**
  * A composite's inputs for one call: its defaults, overlaid with the call's
  * `with:` values.
  *
  * @param action - The composite.
  * @param call - The step that calls it.
- * @returns Each input as the runner passes it: a string.
+ * @returns Each input as the runner passes it.
  */
 function inputsOf(action: IAction, call: ICacheStep): Inputs {
   const specs = Object.entries(action.inputs ?? {});
-  const defaults = specs.map(([key, spec]) => [key, String(spec.default ?? '')] as const);
+  const defaults = specs.map(([key, spec]) => [key, spec.default ?? ''] as const);
   const given = Object.entries(call.with ?? {});
-  const passed = given.map(([key, value]) => [key, String(value)] as const);
-  return Object.fromEntries([...defaults, ...passed]);
+  const values = [...defaults, ...given].map(([key, value]) => [key, inputValue(value)] as const);
+  return Object.fromEntries(values);
+}
+
+/**
+ * Whether a value reads an input whose value is {@link UNKNOWN}.
+ *
+ * @param value - The raw value.
+ * @param inputs - The composite's inputs for this call.
+ * @returns True when it reads one by name.
+ */
+function readsUnknown(value: string, inputs: Inputs): boolean {
+  const reads = [...value.matchAll(INPUT_NAME_RE)];
+  return reads.some(([, name = '']): boolean => inputs[name] === UNKNOWN);
+}
+
+/**
+ * The inputs whose values are known, as the evaluator reads them.
+ *
+ * @param inputs - The composite's inputs for this call.
+ * @returns Each input that is a string.
+ */
+function knownInputs(inputs: Inputs): Readonly<Record<string, string>> {
+  const entries = Object.entries(inputs);
+  const known = entries.filter((entry): entry is [string, string] => entry[1] !== UNKNOWN);
+  return Object.fromEntries(known);
 }
 
 /**
@@ -84,11 +157,14 @@ function inputsOf(action: IAction, call: ICacheStep): Inputs {
  *
  * @param value - The raw value.
  * @param inputs - The composite's inputs for this call.
- * @returns The value the step receives; any other value unchanged.
+ * @returns The value the step receives; {@link UNKNOWN} when it reads an
+ *   input that is, or the job's status; any other value unchanged.
  */
 function resolveValue(value: unknown, inputs: Inputs): unknown {
   if (typeof value !== 'string' || !READS_INPUTS_RE.test(value)) return value;
-  return evaluateValue(value, { needs: {}, status: RUNNING, inputs });
+  if (readsUnknown(value, inputs)) return UNKNOWN;
+  const known = knownInputs(inputs);
+  return evaluateRunning(value, known);
 }
 
 /**

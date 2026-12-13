@@ -14,9 +14,10 @@
  * Rules:
  *   SJC-1  no job that reads a secret other than `GITHUB_TOKEN` restores an
  *          Actions cache, composites included
- *   SJC-2  the checks see a secret where a job reads one, its workflow's
- *          `env` included, and a restore where a job, or a composite it
- *          calls, makes one
+ *   SJC-2  the checks see a secret wherever a job reads one, its workflow's
+ *          `env` included, and a restore wherever a job, or a composite it
+ *          calls, makes one; a composite input they cannot evaluate, or
+ *          one that reads the job's status, counts as a cache turned on
  */
 
 import { cacheRestores, expandSteps } from '../Helpers/WorkflowCacheSteps.js';
@@ -68,7 +69,34 @@ const CONTROLS: readonly IControl[] = [
     isSecretHolder: false,
     isRestoring: true,
   },
+  {
+    label: "a secret read after a '}}' inside a quoted string is still read",
+    job: 'quoted-braces.yml#install',
+    isSecretHolder: true,
+    isRestoring: true,
+  },
+  {
+    label: "a composite restores when its caller's expression turns the cache on",
+    job: 'expression-cache.yml#install',
+    isSecretHolder: false,
+    isRestoring: true,
+  },
+  {
+    label: 'a composite cache input the checks cannot evaluate counts as a restore',
+    job: 'matrix-cache.yml#install',
+    isSecretHolder: false,
+    isRestoring: true,
+  },
+  {
+    label: "a composite cache input that reads the job's status counts as a restore",
+    job: 'status-cache.yml#install',
+    isSecretHolder: false,
+    isRestoring: true,
+  },
 ];
+
+/** The composite that installs with the npm cache unless told otherwise. */
+const SETUP_NODE_DEPS = '$/.github/actions/setup-node-deps';
 
 /** A workflow whose only secret is in its workflow-level `env`. */
 const WORKFLOW_ENV_SECRET: IWorkflow = {
@@ -89,11 +117,42 @@ const EMPTY_AUTO_CACHE: IWorkflow = {
   },
 };
 
+/**
+ * A workflow whose secret is read after a `}}` inside a quoted string, which
+ * does not end the expression on GitHub's runner.
+ */
+const QUOTED_BRACES: IWorkflow = {
+  env: { NPM_TOKEN: "${{ format('}}{0}', secrets.NPM_TOKEN) }}" },
+  jobs: { install: { steps: [{ uses: 'actions/setup-node@v6', with: { cache: 'npm' } }] } },
+};
+
+/** A workflow that turns a composite's cache on with an expression. */
+const EXPRESSION_CACHE: IWorkflow = {
+  jobs: { install: { steps: [{ uses: SETUP_NODE_DEPS, with: { cache: "${{ 'true' }}" } }] } },
+};
+
+/** A workflow that sets a composite's cache from a matrix value. */
+const MATRIX_CACHE: IWorkflow = {
+  jobs: { install: { steps: [{ uses: SETUP_NODE_DEPS, with: { cache: '${{ matrix.cache }}' } }] } },
+};
+
+/**
+ * A workflow that sets a composite's cache from the job's status, which
+ * depends on the steps before the call.
+ */
+const STATUS_CACHE: IWorkflow = {
+  jobs: { install: { steps: [{ uses: SETUP_NODE_DEPS, with: { cache: '${{ failure() }}' } }] } },
+};
+
 /** The workflows the controls name beside the tracked ones. */
 const SYNTHETIC: Readonly<Record<string, IWorkflow>> = {
   'synthetic.yml': WORKFLOW_ENV_SECRET,
   'run-token.yml': RUN_TOKEN_ONLY,
   'empty-auto-cache.yml': EMPTY_AUTO_CACHE,
+  'quoted-braces.yml': QUOTED_BRACES,
+  'expression-cache.yml': EXPRESSION_CACHE,
+  'matrix-cache.yml': MATRIX_CACHE,
+  'status-cache.yml': STATUS_CACHE,
 };
 
 /**
