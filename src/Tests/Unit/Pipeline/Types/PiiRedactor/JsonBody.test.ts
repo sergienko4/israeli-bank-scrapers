@@ -87,3 +87,11 @@ describe('JsonBody — redactJsonBody depth safety', () => {
     // nested input — the depth bail-out is the safety net.
   });
 });
+
+describe('JsonBody — redactJsonBody login codes', () => {
+  it('JB-LOGIN-CODE-001 shows no three digits of a code sent as a card suffix', () => {
+    // A login body carries the six login digits under `cardSuffix`.
+    const result = redactJsonBody({ cardSuffix: '918273' });
+    expect(result).not.toMatch(/918|182|827|273/);
+  });
+});

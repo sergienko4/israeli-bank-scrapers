@@ -96,7 +96,7 @@ describe('shape guards keep thrown text out of failures and logs', () => {
 
   it('logs the callback, error class and message length at debug level', () => {
     SHAPE_GUARD.guardShape('transactions.extractPage', throwBankText);
-    const lengthOnly: unknown = expect.stringMatching(/^<msg:\d+>$/u);
+    const lengthOnly: unknown = expect.stringMatching(/^<msg:\d+\+?>$/u);
     expect(LOG.debug).toHaveBeenCalledWith({
       shape: 'transactions.extractPage',
       errorName: 'ScraperError',

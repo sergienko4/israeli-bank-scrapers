@@ -12,11 +12,11 @@
  * the CR PR #306 cycle-2 fix without lowering the threshold.
  */
 
-import { graphemeCount } from '../../../../../Scrapers/Pipeline/Types/PiiRedactor/CommonHelpers.js';
+import { lengthTag } from '../../../../../Scrapers/Pipeline/Types/PiiRedactor/CommonHelpers.js';
 
 describe('PostMergeBaselineLift — narrow coverage backfill', () => {
-  it('graphemeCount returns 0 for empty input (early-exit branch)', () => {
-    const count = graphemeCount('');
-    expect(count).toBe(0);
+  it('lengthTag reports zero graphemes for empty input', () => {
+    const tag = lengthTag('msg', '');
+    expect(tag).toBe('<msg:0>');
   });
 });

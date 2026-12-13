@@ -9,7 +9,7 @@
  * Spec: pipeline-decoupling-master-2026-05-28 / phase-6 / spec.txt §1.
  */
 
-import { graphemeCount, LITERAL_TEXT_PII_PATTERNS } from './CommonHelpers.js';
+import { lengthTag, LITERAL_TEXT_PII_PATTERNS } from './CommonHelpers.js';
 import { isPiiRedactionDisabled, type PiiCategory, type PiiHintString } from './Types.js';
 
 /** HTML strategy descriptor — registered in the Facade. */
@@ -28,8 +28,8 @@ const HTML_VALUE_ATTR_RE = /value\s*=\s*["']([^"']{2,})["']/gi;
 function replaceValueAttr(_match: string, content: string): PiiHintString {
   const trimmed = content.trim();
   if (trimmed.length === 0) return `value="${content}"` as PiiHintString;
-  const n = graphemeCount(content);
-  return `value="<name:${String(n)}>"` as PiiHintString;
+  const tag = lengthTag('name', content);
+  return `value="${tag}"` as PiiHintString;
 }
 
 /**

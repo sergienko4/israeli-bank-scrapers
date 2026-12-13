@@ -10,6 +10,7 @@
 | Category                            | Example before → after                         | Why we keep the survivor                                           |
 | ----------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------ |
 | Account / card / Israeli ID / phone | `12-170-[REDACTED-DIGITS-6]` → `***6789`       | Last-4 lets us correlate across phases without showing the full id |
+| Login codes (`card6Digits`, `num`)  | `918273` → `[REDACTED]`                        | A last-4 hint would show 4 of the 6 digits                         |
 | Cardholder / customer name          | `דני משהו` → `<name:8>` (length tag)           | Length distinguishes spoof attempts                                |
 | Merchant description                | `סופר-פארם רמת גן` → `<merchant:14>`           | Length helps reproduce the bug shape                               |
 | Transaction amount                  | `-247.50` → `-***`                             | Sign preserved for credit/debit distinction                        |
@@ -17,6 +18,10 @@
 | URLs                                | host + path preserved; PII query keys redacted | Lets us correlate to the bank endpoint without leaking ids         |
 | HTML response text                  | text nodes + `value` attributes scrubbed       | Captured response structure remains useful for debugging           |
 | Anything unrecognized               | `[REDACTED]` (default-deny)                    | Fail closed when in doubt                                          |
+
+Length tags (`<name:N>`, `<merchant:N>`, and `<msg:N>` for bank error text) stop
+counting at 1000 graphemes. A longer value reads `<name:1000+>`: counting stops
+there, however long the value is.
 
 ## The censor function
 
