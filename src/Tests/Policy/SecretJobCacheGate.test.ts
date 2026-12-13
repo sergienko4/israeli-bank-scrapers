@@ -62,6 +62,12 @@ const CONTROLS: readonly IControl[] = [
     isSecretHolder: false,
     isRestoring: true,
   },
+  {
+    label: 'setup-node restores when package-manager-cache is empty, which it reads as true',
+    job: 'empty-auto-cache.yml#install',
+    isSecretHolder: false,
+    isRestoring: true,
+  },
 ];
 
 /** A workflow whose only secret is in its workflow-level `env`. */
@@ -76,10 +82,18 @@ const RUN_TOKEN_ONLY: IWorkflow = {
   jobs: { install: { steps: [{ uses: 'actions/setup-node@v6', with: { cache: 'npm' } }] } },
 };
 
+/** A workflow whose setup-node leaves `package-manager-cache` empty. */
+const EMPTY_AUTO_CACHE: IWorkflow = {
+  jobs: {
+    install: { steps: [{ uses: 'actions/setup-node@v6', with: { 'package-manager-cache': '' } }] },
+  },
+};
+
 /** The workflows the controls name beside the tracked ones. */
 const SYNTHETIC: Readonly<Record<string, IWorkflow>> = {
   'synthetic.yml': WORKFLOW_ENV_SECRET,
   'run-token.yml': RUN_TOKEN_ONLY,
+  'empty-auto-cache.yml': EMPTY_AUTO_CACHE,
 };
 
 /**

@@ -40,10 +40,12 @@ const LOCAL_ACTION_RE = /^[$.]\//u;
 const READS_INPUTS_RE = /\$\{\{[\s\S]*\binputs\./u;
 const SETUP_NODE = 'actions/setup-node@';
 /**
- * The values that restore nothing. setup-node fails on a `cache` of
+ * The `cache` values that restore nothing. setup-node fails on a `cache` of
  * `'false'` rather than restoring, so it counts as off.
  */
 const CACHE_OFF: readonly unknown[] = ['', false, 'false'];
+/** setup-node reads an empty `package-manager-cache` as `true`. */
+const AUTO_CACHE_OFF: readonly unknown[] = [false, 'false'];
 /** Status where nothing earlier has failed. */
 const RUNNING: IGhaStatus = { success: true, failure: false, cancelled: false };
 
@@ -143,7 +145,8 @@ function cacheRestores(step: ICacheStep): readonly string[] {
   const uses = step.uses ?? '';
   const inputs = step.with ?? {};
   const isCacheOn = Object.hasOwn(inputs, 'cache') && !CACHE_OFF.includes(inputs.cache);
-  const isAutoCache = isSetupNode(step) && !CACHE_OFF.includes(inputs['package-manager-cache']);
+  const isAutoCache =
+    isSetupNode(step) && !AUTO_CACHE_OFF.includes(inputs['package-manager-cache']);
   const checks: readonly (readonly [boolean, string])[] = [
     [RESTORE_ACTION_RE.test(uses), 'restores with actions/cache'],
     [isCacheOn, 'sets with.cache'],
