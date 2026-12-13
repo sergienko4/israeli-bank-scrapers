@@ -136,7 +136,9 @@ const GATE_NEEDS = [VALIDATE_JOB_KEY, PREFLIGHT_JOB_KEY];
 
 /**
  * `pr.yml` jobs that start only after `Validate`: the DNS preflight, then per
- * group an approval gate and its E2E-real legs.
+ * group an approval gate and its E2E-real legs. Group C's legs wait for a
+ * one-runner token hand-off, which the group peak counts as one more leg: an
+ * over-count by one, as the hand-off ends before the legs start.
  */
 const POST_VALIDATE_JOBS = {
   [PREFLIGHT_JOB_KEY]: { needs: [VALIDATE_JOB_KEY], runners: 1 },
@@ -145,7 +147,11 @@ const POST_VALIDATE_JOBS = {
   'e2e-real-group-b-gate': { needs: GATE_NEEDS, runners: 1 },
   'e2e-real-group-b': { needs: ['e2e-real-group-b-gate'], runners: 2 },
   'e2e-real-group-c-gate': { needs: GATE_NEEDS, runners: 1 },
-  'e2e-real-group-c': { needs: ['e2e-real-group-c-gate'], runners: 3 },
+  'e2e-real-group-c-tokens': { needs: ['e2e-real-group-c-gate'], runners: 1 },
+  'e2e-real-group-c': {
+    needs: ['e2e-real-group-c-gate', 'e2e-real-group-c-tokens'],
+    runners: 3,
+  },
   'e2e-real-group-d-gate': { needs: GATE_NEEDS, runners: 1 },
   'e2e-real-group-d': { needs: ['e2e-real-group-d-gate'], runners: 1 },
   'e2e-real-group-e-gate': { needs: GATE_NEEDS, runners: 1 },

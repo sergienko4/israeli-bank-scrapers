@@ -11,6 +11,8 @@ source-files:
   - .github/scripts/ci/consumer-install.sh
   - .github/scripts/ci/consumer-smoke.cjs
   - .github/scripts/ci/consumer-smoke.mjs
+  - .github/actions/setup-node-deps/action.yml
+  - .github/scripts/ci/decrypt-token-cache.sh
   - scripts/check-node-support.mjs
 ---
 
@@ -143,7 +145,11 @@ matrix leg or a PR-triggered workflow has to update it.
   leg reuses a pre-enrolled identity; without it the pipeline derives a
   per-user identity from the seed carried in `otpLongTermToken` and the first
   run spends the two device OTPs. A
-  group holds its approval gate's runner or its legs', never both. Only
+  group holds its approval gate's runner or its legs', never both. Group C's
+  legs also wait for its one-runner
+  [token hand-off](#jobs-that-read-secrets-restore-no-cache), which ends
+  before they start; `PushConcurrencyBound.test.ts` counts it as a fourth
+  group C leg, so its model reaches 18, its bound. Only
   `SonarCloud Scan` and CodeQL may still be running beside them, plus
   GitHub's 2 runs: 13 + 2 + 2 = 17. Dependency Review, Validate PR Title, PR
   Body Compliance and the Workflow Security Scan are not counted: on 31
@@ -182,6 +188,38 @@ numeric `N` is ever deleted, so `main`'s caches are out of reach. A failed
 delete is re-checked: if another run already removed the caches, the job
 still passes; if any are left, it fails. `CacheCleanupGate.test.ts` runs the
 committed script against a stubbed `gh` to pin all of this.
+
+## Jobs that read secrets restore no cache
+
+BLUF: a job that reads a repository secret restores no Actions cache, so a
+planted cache entry never runs beside a secret. `SecretJobCacheGate.test.ts`
+checks every workflow job, counting the secrets its workflow-level `env`
+passes it and the local composites it calls.
+
+- **Why.** A restored entry is unpacked onto the runner, as the runner's user,
+  before the job's next step, so it can replace the checked-out scripts or
+  the installed packages. Any job that runs on `main` can save an entry, one
+  that runs a dependency's install script included, and a PR run restores
+  `main`'s entries.
+- **npm cache.** SonarCloud (in `pr.yml` and `sonarcloud.yml`) and the five
+  E2E-real groups call `setup-node-deps` with `cache: 'false'`, so `npm ci`
+  runs without the npm cache there. Jobs without secrets keep it.
+- **Warm tokens.** Group C (OneZero, Pepper, PayBox) keeps each bank's
+  long-term OTP token as GPG ciphertext in a `tokens-<Bank>-` cache, so most
+  runs skip the SMS OTP. The `E2E Real C — token hand-off` job restores the
+  three entries with no checkout, no secret and no `GITHUB_TOKEN`
+  permissions, and passes only the `.gpg` files on, as an artifact kept for
+  one day. That is the same ciphertext any PR job can already restore.
+- **Authenticated decrypt.** `decrypt-token-cache.sh` takes a file only when
+  gpg decrypts it under `TOKEN_CACHE_KEY` and its integrity check passes. A
+  zero exit alone is not enough: gpg also "decrypts" a message that was never
+  encrypted. The plaintext is capped at 64 KiB. A rejected file fails the leg
+  and is not saved again; a bank with no file starts cold.
+- **Rotating `TOKEN_CACHE_KEY`.** Entries saved under the old key no longer
+  decrypt, so delete them when rotating it: `gh cache list --key tokens-`
+  lists them and `gh cache delete <id>` removes one.
+- **Re-runs.** Re-running failed jobs reuses the first attempt's artifact. A
+  token refreshed since then is not used, and the leg may log in cold.
 
 ## The lint tooling is probed daily
 

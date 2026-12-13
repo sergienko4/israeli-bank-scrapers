@@ -43,6 +43,8 @@ import { parse } from 'yaml';
 import type { IGhaContext, IGhaStatus, INeed, IStepState } from '../Helpers/GhaExpression.js';
 import { evaluateIf, evaluateValue, jobStatus } from '../Helpers/GhaExpression.js';
 import { canRunPosixBash } from '../Helpers/HostCapabilities.js';
+import type { ICacheStep } from '../Helpers/WorkflowCacheSteps.js';
+import { cacheRestores, expandSteps, isSetupNode } from '../Helpers/WorkflowCacheSteps.js';
 
 const THIS_FILE_PATH = fileURLToPath(import.meta.url);
 const THIS_DIR = dirname(THIS_FILE_PATH);
@@ -58,16 +60,8 @@ const TAG = 'refs/tags/v9.9.9';
 /** The `if:` fragment that marks the step refusing a forced publish. */
 const FORCE_INPUT = 'inputs.force_publish';
 const RELEASE_ACTION = 'googleapis/release-please-action@';
-const SETUP_NODE = 'actions/setup-node@';
 /** The step in `release-complete` that fails unless `publish` succeeded. */
 const PUBLISH_RESULT_VAR = 'PUBLISH_RESULT';
-
-/** `actions/cache` and its `restore` / `save` sub-actions. */
-const CACHE_ACTION_RE = /^actions\/cache(?:\/\w+)?@/u;
-/** A local action: `$/` is this repository's own path, `./` the checkout's. */
-const LOCAL_ACTION_RE = /^[$.]\//u;
-/** The values that switch setup-node's automatic package-manager cache off. */
-const CACHE_OFF: readonly unknown[] = [false, 'false'];
 
 /** Status where nothing earlier has failed. */
 const RUNNING: IGhaStatus = { success: true, failure: false, cancelled: false };
@@ -94,11 +88,6 @@ interface IJob {
 /** A workflow, as far as this suite reads it. */
 interface IWorkflow {
   readonly jobs?: Readonly<Record<string, IJob>>;
-}
-
-/** A composite action's `action.yml`. */
-interface IAction {
-  readonly runs?: { readonly steps?: readonly IStep[] };
 }
 
 /** What the release workflow decides for one way a run can start. */
@@ -350,73 +339,14 @@ function isPublishCheck(step: IStep): boolean {
 }
 
 /**
- * A local composite's steps.
- *
- * @param uses - The `uses:` naming it.
- * @returns Its steps.
- */
-function compositeSteps(uses: string): readonly IStep[] {
-  const dir = uses.replace(LOCAL_ACTION_RE, '');
-  const path = join(REPO_ROOT, dir, 'action.yml');
-  const raw = readFileSync(path, 'utf8');
-  const action = parse(raw) as IAction;
-  return action.runs?.steps ?? [];
-}
-
-/**
- * Steps with every local composite they call spliced in after the call,
- * which stays in so an input passed to the composite is checked as well.
- *
- * @param steps - The steps.
- * @returns The expanded steps.
- */
-function expandSteps(steps: readonly IStep[]): readonly IStep[] {
-  return steps.flatMap((step): readonly IStep[] => {
-    const uses = step.uses ?? '';
-    if (!LOCAL_ACTION_RE.test(uses)) return [step];
-    const composite = compositeSteps(uses);
-    return [step, ...expandSteps(composite)];
-  });
-}
-
-/**
  * Every step a workflow runs, composites expanded.
  *
  * @param file - The workflow's file name.
  * @returns The steps of every job.
  */
-function workflowSteps(file: string): readonly IStep[] {
+function workflowSteps(file: string): readonly ICacheStep[] {
   const jobs = Object.values(loadWorkflow(file).jobs ?? {});
-  return jobs.flatMap((job): readonly IStep[] => expandSteps(job.steps ?? []));
-}
-
-/**
- * Whether a step runs setup-node.
- *
- * @param step - The step.
- * @returns True for `actions/setup-node`.
- */
-function isSetupNode(step: IStep): boolean {
-  return (step.uses ?? '').startsWith(SETUP_NODE);
-}
-
-/**
- * Each way one step restores an Actions cache.
- *
- * @param step - The step.
- * @returns One line per way; empty when it restores none.
- */
-function cacheProblems(step: IStep): readonly string[] {
-  const uses = step.uses ?? '';
-  const inputs = step.with ?? {};
-  const isAutoCache = isSetupNode(step) && !CACHE_OFF.includes(inputs['package-manager-cache']);
-  const checks: readonly (readonly [boolean, string])[] = [
-    [CACHE_ACTION_RE.test(uses), 'runs actions/cache'],
-    [Object.hasOwn(inputs, 'cache'), 'sets with.cache'],
-    [isAutoCache, 'leaves package-manager-cache on'],
-  ];
-  const hits = checks.filter(([isHit]): boolean => isHit);
-  return hits.map(([, what]): string => `${step.name ?? uses}: ${what}`);
+  return jobs.flatMap((job): readonly ICacheStep[] => expandSteps(job.steps ?? []));
 }
 
 describe('ReleasePublishBranchGate', () => {
@@ -476,7 +406,7 @@ describe('ReleasePublishBranchGate', () => {
 
   it.each([RELEASE_FILE, DOCS_FILE])('[RPB-5] %s_ShouldRestoreNoActionsCache', file => {
     const steps = workflowSteps(file);
-    const problems = steps.flatMap(cacheProblems);
+    const problems = steps.flatMap(cacheRestores);
     expect(problems).toEqual([]);
     expect(steps.filter(isSetupNode).length).toBeGreaterThan(0);
   });

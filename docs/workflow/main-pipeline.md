@@ -54,6 +54,10 @@ The `Docs` job installs the hash-pinned Python docs lock with
 `pip install --require-hashes`; `DocsDependencyPins.test.ts` pins the lock and
 both workflow commands.
 
+`SonarCloud` reads `SONAR_TOKEN`, so it installs without the npm cache, like
+every job that reads a secret; see
+[Jobs that read secrets restore no cache](ci.md#jobs-that-read-secrets-restore-no-cache).
+
 `Release` is **not** gated on the scans. That preserves the behaviour release
 had as a standalone workflow, where a flaky Sonar run could never block cutting
 a release. The DAG reports both branches; it does not couple them.

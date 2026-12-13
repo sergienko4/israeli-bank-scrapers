@@ -10,6 +10,14 @@ inputs:
       floor is exercised separately against the packed package.
     required: false
     default: ''
+  cache:
+    description: >-
+      'true' (the default) restores and saves the npm cache; 'false' installs
+      without it. Every job that reads a repository secret passes 'false': any
+      job that runs on `main` can save a cache entry, and a restored entry is
+      unpacked before `npm ci` runs, beside the job's secrets.
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -27,9 +35,13 @@ runs:
       run: |
         set -euo pipefail
         echo "version=${NODE_VERSION_INPUT:-$(cat .nvmrc)}" >> "$GITHUB_OUTPUT"
+    # With `cache` empty, setup-node would still cache npm on its own once
+    # package.json names it as the package manager; `package-manager-cache`
+    # turns that off, so `cache` alone decides.
     - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
       with:
         node-version: ${{ steps.resolve.outputs.version }}
-        cache: npm
+        cache: ${{ inputs.cache == 'true' && 'npm' || '' }}
+        package-manager-cache: false
     - run: npm ci --prefer-offline
       shell: bash

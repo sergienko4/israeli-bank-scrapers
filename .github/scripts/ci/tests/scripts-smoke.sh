@@ -69,15 +69,20 @@ if ! command -v gpg >/dev/null 2>&1; then
   echo "  ! gpg not installed — skipping roundtrip"
 else
   ROUNDTRIP_PLAIN="/tmp/roundtripbank-token.cache"
+  ROUNDTRIP_ENC="/tmp/tokens-encrypted/roundtripbank-token.cache.gpg"
+  # decrypt reads the payload the token hand-off job delivers.
+  ROUNDTRIP_HANDOFF="/tmp/tokens-handoff/roundtripbank-token.cache.gpg"
+  mkdir -p /tmp/tokens-handoff
   echo "fake-jwt-eyJhbGciOiJIUzI1NiJ9.payload.signature" > "$ROUNDTRIP_PLAIN"
   ORIGINAL_BODY=$(cat "$ROUNDTRIP_PLAIN")
   export CACHE_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   bash "$SCRIPT_DIR/encrypt-token-cache.sh" "RoundtripBank" >/dev/null
-  if [ -f "/tmp/tokens-encrypted/roundtripbank-token.cache.gpg" ]; then enc_ok=1; else enc_ok=0; fi
+  if [ -f "$ROUNDTRIP_ENC" ]; then enc_ok=1; else enc_ok=0; fi
   assert_eq "encrypt produces ciphertext" "1" "$enc_ok"
   if [ ! -f "$ROUNDTRIP_PLAIN" ]; then shred_ok=1; else shred_ok=0; fi
   assert_eq "plaintext is shredded after encrypt" "1" "$shred_ok"
 
+  mv "$ROUNDTRIP_ENC" "$ROUNDTRIP_HANDOFF"
   bash "$SCRIPT_DIR/decrypt-token-cache.sh" "RoundtripBank" >/dev/null
   if [ -f "$ROUNDTRIP_PLAIN" ]; then dec_ok=1; else dec_ok=0; fi
   assert_eq "decrypt restores plaintext" "1" "$dec_ok"
@@ -96,6 +101,32 @@ else
   fi
   assert_eq "wrong key exits non-zero" "1" "$bad_key_ok"
 
+  # Forged payload: a literal packet that was never encrypted. gpg exits 0
+  # on it under any key and writes the forged token.
+  export CACHE_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  echo "forged-token" > /tmp/roundtrip-forged
+  gpg --batch --yes --store --output "$ROUNDTRIP_HANDOFF" /tmp/roundtrip-forged
+  if bash "$SCRIPT_DIR/decrypt-token-cache.sh" "RoundtripBank" >/dev/null 2>&1; then
+    forged_ok=0
+  else
+    forged_ok=1
+  fi
+  assert_eq "unencrypted payload exits non-zero" "1" "$forged_ok"
+  if [ -f "$ROUNDTRIP_PLAIN" ]; then forged_left=1; else forged_left=0; fi
+  assert_eq "unencrypted payload leaves no plaintext" "0" "$forged_left"
+
+  # A real payload whose plaintext is over the 64 KiB cap is refused: the
+  # cap is what stops a compressed packet from filling the disk.
+  head -c 70000 /dev/zero | tr '\0' 'a' > "$ROUNDTRIP_PLAIN"
+  bash "$SCRIPT_DIR/encrypt-token-cache.sh" "RoundtripBank" >/dev/null
+  mv "$ROUNDTRIP_ENC" "$ROUNDTRIP_HANDOFF"
+  if bash "$SCRIPT_DIR/decrypt-token-cache.sh" "RoundtripBank" >/dev/null 2>&1; then
+    over_cap_ok=0
+  else
+    over_cap_ok=1
+  fi
+  assert_eq "plaintext over the cap exits non-zero" "1" "$over_cap_ok"
+
   # No-key path: must NOT fail; must skip gracefully.
   unset CACHE_KEY
   echo "fresh-token" > /tmp/nokeybank-token.cache
@@ -107,7 +138,8 @@ else
   assert_eq "encrypt without CACHE_KEY exits 0 (graceful skip)" "1" "$no_key_enc_ok"
 
   # Cleanup
-  rm -f /tmp/tokens-encrypted/roundtripbank-token.cache.gpg
+  rm -f "$ROUNDTRIP_ENC" "$ROUNDTRIP_HANDOFF" /tmp/roundtrip-forged
+  rmdir /tmp/tokens-handoff 2>/dev/null || true
   rm -f /tmp/roundtripbank-token.cache
   rm -f /tmp/nokeybank-token.cache
 fi

@@ -1022,6 +1022,8 @@ jobs:
           persist-credentials: false
       # Installed so SonarJS can resolve types for its type-aware rules.
       - uses: $/.github/actions/setup-node-deps
+        with:
+          cache: 'false'
       - name: Download coverage report
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1370,6 +1372,8 @@ jobs:
       - name: Force reliable DNS for ${{ matrix.bank }}
         run: bash .github/scripts/ci/dns-warmup.sh ${{ matrix.bank }}
       - uses: $/.github/actions/setup-node-deps
+        with:
+          cache: 'false'
       - run: npx ncp src/Tests/.tests-config.tpl.cjs src/Tests/.tests-config.cjs
       - name: E2E real (${{ matrix.bank }})
         env:
@@ -1528,6 +1532,8 @@ jobs:
       - name: Force reliable DNS for ${{ matrix.bank }}
         run: bash .github/scripts/ci/dns-warmup.sh ${{ matrix.bank }}
       - uses: $/.github/actions/setup-node-deps
+        with:
+          cache: 'false'
       - run: npx ncp src/Tests/.tests-config.tpl.cjs src/Tests/.tests-config.cjs
       - name: E2E real (${{ matrix.bank }})
         env:
@@ -1668,6 +1674,8 @@ jobs:
       - name: Force reliable DNS for ${{ matrix.bank }}
         run: bash .github/scripts/ci/dns-warmup.sh ${{ matrix.bank }}
       - uses: $/.github/actions/setup-node-deps
+        with:
+          cache: 'false'
       - run: npx ncp src/Tests/.tests-config.tpl.cjs src/Tests/.tests-config.cjs
       - name: E2E real (${{ matrix.bank }})
         env:
@@ -1766,9 +1774,68 @@ jobs:
       - name: Gate released
         run: echo "Group C approved; api-direct matrix may proceed."
 
+  # Restores group C's warm tokens away from the cell's secrets. A cache
+  # entry is a tar archive that any job running on `main` can save, and
+  # restoring one can overwrite any file the runner user can write, the
+  # checked-out scripts included. So the restore runs here, with no
+  # checkout, no secrets and no permissions, and only the ciphertext moves
+  # on, as an artifact. The cell's decrypt step takes a file only if it
+  # decrypts and verifies under TOKEN_CACHE_KEY.
+  e2e-real-group-c-tokens:
+    name: E2E Real C — token hand-off
+    needs: e2e-real-group-c-gate
+    # `!cancelled()` and the gate check for the same reasons as on the
+    # cell below. The fork check mirrors the cell's, so the hand-off runs
+    # only when the cell can.
+    # Pinned by PrYamlGateHardening.test.ts [PR-YAML-SKIP-POISON].
+    if: >-
+      !cancelled() &&
+      needs.e2e-real-group-c-gate.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    permissions: {}
+    steps:
+      # One restore per bank: each cell saves its own entry. `path` must
+      # stay equal to the save step's, because the cache version hashes it.
+      - name: Restore encrypted token cache (OneZero)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.2.4
+        with:
+          path: /tmp/tokens-encrypted
+          key: tokens-OneZero-${{ github.run_id }}-${{ github.run_attempt }}-restore
+          restore-keys: |
+            tokens-OneZero-
+      - name: Restore encrypted token cache (Pepper)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.2.4
+        with:
+          path: /tmp/tokens-encrypted
+          key: tokens-Pepper-${{ github.run_id }}-${{ github.run_attempt }}-restore
+          restore-keys: |
+            tokens-Pepper-
+      - name: Restore encrypted token cache (PayBox)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.2.4
+        with:
+          path: /tmp/tokens-encrypted
+          key: tokens-PayBox-${{ github.run_id }}-${{ github.run_attempt }}-restore
+          restore-keys: |
+            tokens-PayBox-
+      - name: Hand the ciphertext to the group C cells
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-real-group-c-tokens
+          path: /tmp/tokens-encrypted/*-token.cache.gpg
+          # Nothing restored means a cold start, not a failure.
+          if-no-files-found: ignore
+          retention-days: 1
+          # "Re-run all jobs" uploads again under the same name.
+          overwrite: true
+
   e2e-real-group-c:
     name: E2E Real C (${{ matrix.bank }})
-    needs: e2e-real-group-c-gate
+    needs: [e2e-real-group-c-gate, e2e-real-group-c-tokens]
     # `!cancelled()` for the same reason as the gate above, and it is NOT
     # redundant with it: the skip taint does not stop at a dependent that
     # opted out and succeeded (measured: `ci/skip-propagation-probe` Q3).
@@ -1781,12 +1848,13 @@ jobs:
     if: >-
       !cancelled() &&
       needs.e2e-real-group-c-gate.result == 'success' &&
+      needs.e2e-real-group-c-tokens.result == 'success' &&
       (github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Serialize same-bank runs repo-wide. Cooldown step below adds a
-    # 10-min minimum gap. Encrypted JWT-cache restore-then-decrypt
+    # 10-min minimum gap. Decrypting the hand-off job's ciphertext
     # warms the OTP long-term token (~95 % of runs skip the full SMS
     # flow). Save step encrypts the fresh post-scrape token.
     concurrency:
@@ -1810,22 +1878,26 @@ jobs:
       - name: Force reliable DNS for ${{ matrix.bank }}
         run: bash .github/scripts/ci/dns-warmup.sh ${{ matrix.bank }}
       - uses: $/.github/actions/setup-node-deps
+        with:
+          cache: 'false'
       - run: npx ncp src/Tests/.tests-config.tpl.cjs src/Tests/.tests-config.cjs
       # ── Warm-token cache: encrypted long-term OTP JWT persistence.
-      # On the FIRST run for a branch (or after TOKEN_CACHE_KEY
-      # rotation), no cache exists → cold-start (full OTP flow). The
-      # fresh token is then encrypted + saved post-scrape; subsequent
-      # runs restore + decrypt + skip the SMS-OTP dance.
+      # This job restores no cache: the token hand-off job restores the
+      # ciphertext and passes it on as an artifact, and the decrypt step
+      # takes it only if it decrypts and verifies under TOKEN_CACHE_KEY.
+      # With no entry for the bank, the run starts cold (full OTP flow).
+      # The fresh token is then encrypted + saved post-scrape; later
+      # runs decrypt it and skip the SMS-OTP dance.
       # NOTE: cache is branch-scoped. Branches inherit main's last
       # cache via the default-branch fallback rule, so a brand-new PR
       # gets a warm start as long as main has run recently.
-      - name: Restore encrypted token cache (${{ matrix.bank }})
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.2.4
+      - name: Download encrypted token hand-off (${{ matrix.bank }})
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: /tmp/tokens-encrypted
-          key: tokens-${{ matrix.bank }}-${{ github.run_id }}-${{ github.run_attempt }}-restore
-          restore-keys: |
-            tokens-${{ matrix.bank }}-
+          # `pattern`, not `name`: when nothing was restored there is no
+          # artifact, and a missing `name` fails the step.
+          pattern: e2e-real-group-c-tokens
+          path: /tmp/tokens-handoff
       - name: Decrypt token cache (${{ matrix.bank }})
         env:
           CACHE_KEY: ${{ secrets.TOKEN_CACHE_KEY }}
@@ -1993,6 +2065,8 @@ jobs:
       - name: Force reliable DNS for ${{ matrix.bank }}
         run: bash .github/scripts/ci/dns-warmup.sh ${{ matrix.bank }}
       - uses: $/.github/actions/setup-node-deps
+        with:
+          cache: 'false'
       - run: npx ncp src/Tests/.tests-config.tpl.cjs src/Tests/.tests-config.cjs
       - name: E2E real (${{ matrix.bank }})
         env:
