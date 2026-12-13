@@ -438,23 +438,48 @@ describe('ApiMediator.retryOn401 — 403 auth rejection (Pepper edge)', () => {
   });
 });
 
+/** A refresh that mints a fresh header. */
+const REFRESH_OK = succeed(FRESH_HEADER);
+
 /**
- * Token strategy whose every refresh is logged and succeeds.
+ * Token strategy whose every refresh is logged and answers the same way.
  * @param calls - Mutable log; one entry per refresh.
+ * @param answer - What every refresh returns.
  * @returns Counting strategy.
  */
-function loggingRefreshStrategy(calls: string[]): ITokenStrategy<ITestCreds> {
+function loggingRefreshStrategy(
+  calls: string[],
+  answer: Procedure<string> = REFRESH_OK,
+): ITokenStrategy<ITestCreds> {
   /**
-   * Log the refresh and mint a fresh header.
-   * @returns Success with FRESH_HEADER.
+   * Log the refresh and return the scripted answer.
+   * @returns The answer.
    */
   async function primeFresh(): Promise<Procedure<string>> {
     await Promise.resolve();
     calls.push('fresh');
-    return succeed(FRESH_HEADER);
+    return answer;
   }
   const base = scriptedStrategy([]);
   return { ...base, primeFresh };
+}
+
+/**
+ * Wire a mediator to a scripted edge and a token strategy.
+ * @param replies - Edge answers, oldest first.
+ * @param strategy - Token strategy to register.
+ * @returns Ready-to-fire mediator.
+ */
+function wireMediator(
+  replies: readonly Procedure<unknown>[],
+  strategy: ITokenStrategy<ITestCreds>,
+): ReturnType<typeof createApiMediator> {
+  const fetchStrat = scriptedFetchStrategy(replies);
+  const graphql = stubGraphqlStrategy();
+  const mediator = createApiMediator(CompanyTypes.OneZero, fetchStrat, graphql);
+  const ctx = makeStubCtx();
+  mediator.withTokenStrategy(strategy, ctx, { marker: 'x' });
+  return mediator;
 }
 
 describe('ApiMediator.retryOn401 — auth-mode policy', () => {
@@ -464,17 +489,59 @@ describe('ApiMediator.retryOn401 — auth-mode policy', () => {
   ])('rearmOnReject=%s refreshes %s time(s) on a 403', async (rearmOnReject, refreshes, shape) => {
     const calls: string[] = [];
     const initial403 = fail(ScraperErrorTypes.Generic, MSG_403_EMPTY);
-    const fetchStrat = scriptedFetchStrategy([initial403, succeed({ ok: 'retried' })]);
-    const graphql = stubGraphqlStrategy();
-    const mediator = createApiMediator(CompanyTypes.OneZero, fetchStrat, graphql);
     const strategy = loggingRefreshStrategy(calls);
-    const ctx = makeStubCtx();
-    mediator.withTokenStrategy(strategy, ctx, { marker: 'x' });
+    const mediator = wireMediator([initial403, succeed({ ok: 'retried' })], strategy);
     mediator.setAuthPolicy({ installHeader: true, rearmOnReject });
     const result = await mediator.apiPost(TEST_URL_TAG, {});
     expect(calls).toHaveLength(refreshes);
     expect(result).toMatchObject(shape);
   });
+});
+
+/** Edge answers the re-mint cap rows replay. */
+const FIRST_401 = fail(ScraperErrorTypes.Generic, MSG_401_FIRST);
+const SECOND_401 = fail(ScraperErrorTypes.Generic, MSG_401_SECOND);
+const RETRIED_OK = succeed({ ok: 'retried' });
+
+/** A rejection a later call meets once the run has spent its one re-mint. */
+const LATER_401 = fail(
+  ScraperErrorTypes.Generic,
+  'POST https://bank.example.com/customer 401: later',
+);
+
+/** A refresh the bank refused, so the re-mint did not re-arm the session. */
+const REFRESH_REFUSED = fail(ScraperErrorTypes.Generic, 'login refused');
+
+/** How the run's one re-mint ended, and the edge answers around it. */
+interface IRemintCapRow {
+  readonly label: string;
+  readonly answer: Procedure<string>;
+  readonly replies: readonly Procedure<unknown>[];
+}
+
+/** A later call gets LATER_401; a retry after a second re-mint would read SECOND_401. */
+const REMINT_CAP_ROWS: readonly IRemintCapRow[] = [
+  {
+    label: 'succeeded',
+    answer: REFRESH_OK,
+    replies: [FIRST_401, RETRIED_OK, LATER_401, SECOND_401],
+  },
+  { label: 'failed', answer: REFRESH_REFUSED, replies: [FIRST_401, LATER_401, SECOND_401] },
+];
+
+describe('ApiMediator.retryOn401 — one re-mint per run', () => {
+  it.each(REMINT_CAP_ROWS)(
+    'returns a later rejection as is once the re-mint $label',
+    async ({ answer, replies }) => {
+      const calls: string[] = [];
+      const strategy = loggingRefreshStrategy(calls, answer);
+      const mediator = wireMediator(replies, strategy);
+      await mediator.apiPost(TEST_URL_TAG, {});
+      const later = await mediator.apiPost(TEST_URL_TAG, {});
+      expect(calls).toHaveLength(1);
+      expect(later).toEqual(LATER_401);
+    },
+  );
 });
 
 describe('ApiMediator.retryOn401 — warm-flag hygiene (F2)', () => {

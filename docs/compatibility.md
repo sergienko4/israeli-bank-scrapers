@@ -13,6 +13,14 @@ Raised from `>= 22.14.0` in 9.0.0. Enforced by the `engines` field, so npm warns
 
 ## Release notes
 
+### Unreleased - Auth rejections are retried at most once per scrape
+
+**Impact:** Behavior
+
+After a 401 or 403, a bank that signs its requests with a header refreshes the session and retries the call. That now happens at most once per scrape, whether the refresh worked or not. A later 401 or 403 in the same scrape is returned as is, with no refresh, no further `onAuthFlowComplete` call and no retry, and a warning is logged. Cold logins were already limited to one per scrape, so the number of SMS codes a scrape can send does not change. Banks that never retry a rejected call are unchanged.
+
+**What to do:** None. If a scrape now fails on a 401 or 403, start a new scrape.
+
 ### Unreleased - Credentials that are not strings are refused
 
 **Impact:** Behavior

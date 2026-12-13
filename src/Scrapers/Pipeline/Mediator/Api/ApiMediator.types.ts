@@ -118,6 +118,8 @@ interface IMediatorState {
   onRecovered?: RecoveredHook;
   /** True while a token re-mint is in flight — blocks refresh re-entrancy. */
   isRefreshing: boolean;
+  /** Re-mints auth rejections have started this run; see `retryOn401Op`. */
+  coldRemints: number;
   /** False when an auth rejection must fail at once (cookie sessions). */
   rearmOnReject: boolean;
   /** False when the session is a cookie, so a re-mint yields no header. */

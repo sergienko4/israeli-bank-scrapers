@@ -162,6 +162,16 @@ fresh login would only repeat the one the bank just refused. A mediator that
 never receives a policy keeps the default of `rearmOnReject: true`, so banks
 that send a header behave exactly as before.
 
+With it on, a run re-arms at most once. `claimColdRemint` counts the re-mints
+`retryOn401Op` starts, in mediator state, and `MAX_COLD_REMINTS_PER_RUN` caps
+them at one, whether the re-mint worked or not. A later 401/403 comes back as
+is, with no refresh, no recovery hook and no retry, and a warning is logged.
+The one-SMS budget already stops a second cold login. The cap also stops what
+used to follow its refusal: each rejection re-installed the same bearer,
+re-fired `onAuthFlowComplete` and retried. It holds for any resolver, with or
+without a budget. A call nested inside a re-mint is not counted, and neither is
+`recoverSession`.
+
 ### Auth recovery
 
 `authRecovery` (type `AuthRecovery`) decides what a rejected session does. It
@@ -170,7 +180,7 @@ is an overlay on the scheme's policy, looked up in the `AUTH_RECOVERIES` map by
 
 | `authRecovery`          | `rearmOnReject` | `wholeScrapeRecovery` | A 401 or 403 during the scrape                       |
 | ----------------------- | --------------- | --------------------- | ---------------------------------------------------- |
-| `per-request` (default) | the scheme's    | off                   | the call gets a new token and retries once           |
+| `per-request` (default) | the scheme's    | off                   | one call per run gets a new token and retries once   |
 | `whole-scrape`          | off             | on                    | the call fails, then the scrape recovers and re-runs |
 
 `whole-scrape` is for a bank whose session moves on with each answer. A single

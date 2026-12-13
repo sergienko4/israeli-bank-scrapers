@@ -10,6 +10,13 @@
     {
       "version": "unreleased",
       "impact": "behavior",
+      "title": "Auth rejections are retried at most once per scrape",
+      "detail": "After a 401 or 403, a bank that signs its requests with a header refreshes the session and retries the call. That now happens at most once per scrape, whether the refresh worked or not. A later 401 or 403 in the same scrape is returned as is, with no refresh, no further `onAuthFlowComplete` call and no retry, and a warning is logged. Cold logins were already limited to one per scrape, so the number of SMS codes a scrape can send does not change. Banks that never retry a rejected call are unchanged.",
+      "action": "None. If a scrape now fails on a 401 or 403, start a new scrape."
+    },
+    {
+      "version": "unreleased",
+      "impact": "behavior",
       "title": "Credentials that are not strings are refused",
       "detail": "The public boundary now refuses a credential field whose value is not a string, such as an array, an object, a number or a boolean, with a GENERIC failure `<field> must be a string`, before the credential enricher or any bank request runs. `otpCodeRetriever` must be a function (`otpCodeRetriever must be a function`). A field set to `null` or `undefined` still counts as absent. Before, such a value skipped the length caps and could reach a bank request at any size.",
       "action": "Pass each credential as a string or leave it out, and pass `otpCodeRetriever` as a function."
