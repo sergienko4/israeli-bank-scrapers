@@ -34,21 +34,15 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { parse } from 'yaml';
 
 import type { IGhaContext, IGhaStatus, INeed, IStepState } from '../Helpers/GhaExpression.js';
 import { evaluateIf, evaluateValue, jobStatus } from '../Helpers/GhaExpression.js';
 import { canRunPosixBash } from '../Helpers/HostCapabilities.js';
+import { readRepoFile } from '../Helpers/RepoFiles.js';
 import type { ICacheStep } from '../Helpers/WorkflowCacheSteps.js';
 import { cacheRestores, expandSteps, isSetupNode } from '../Helpers/WorkflowCacheSteps.js';
-
-const THIS_FILE_PATH = fileURLToPath(import.meta.url);
-const THIS_DIR = dirname(THIS_FILE_PATH);
-const REPO_ROOT = join(THIS_DIR, '../../../');
 
 const RELEASE_FILE = 'release.yml';
 const DOCS_FILE = 'docs.yml';
@@ -159,8 +153,7 @@ const SCENARIOS: readonly IScenario[] = [
  * @returns The workflow.
  */
 function loadWorkflow(file: string): IWorkflow {
-  const path = join(REPO_ROOT, '.github/workflows', file);
-  const raw = readFileSync(path, 'utf8');
+  const raw = readRepoFile(`.github/workflows/${file}`);
   return parse(raw) as IWorkflow;
 }
 
