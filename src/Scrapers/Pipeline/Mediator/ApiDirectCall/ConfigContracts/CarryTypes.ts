@@ -160,6 +160,9 @@ interface ISha256Prefix16Bootstrap {
  * Required by banks whose post-login API calls embed a user-identifier
  * claim (e.g. PayBox's `pl.uId`) in the body, since warm-start skips
  * the login step that would otherwise extract that claim into carry.
+ * When `from` is the carry warm start's `credsField`, the JWT is read from
+ * the carry slot the warm restore filled, already opened and checked; a
+ * cold start, or a stored token the restore refused, leaves it empty.
  */
 interface IJwtClaimBootstrap {
   readonly kind: 'jwt-claim';

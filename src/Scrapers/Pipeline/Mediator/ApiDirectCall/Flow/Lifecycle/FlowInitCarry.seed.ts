@@ -10,7 +10,13 @@ import type { IApiDirectCallConfig, ISeedCarrySource } from '../../ConfigContrac
 import type { JsonValue } from '../../Envelope/JsonPointer.js';
 import evalBootstrap from './FlowInitCarry.bootstrap.js';
 import { evalRandomBootstrap, isRandomBootstrap } from './FlowInitCarry.random.js';
-import type { CarryMut, Creds, IReduceSeedCtx, SeedSourceEntry } from './FlowInitCarry.types.js';
+import type {
+  CarryMut,
+  Creds,
+  IReduceSeedCtx,
+  ISeedScope,
+  SeedSourceEntry,
+} from './FlowInitCarry.types.js';
 
 /**
  * Coerce a creds value into a JsonValue Procedure — pass-through for
@@ -56,36 +62,26 @@ function evalFreshSeed(entry: ISeedCarrySource): Procedure<JsonValue> {
  * Resolve a seed whose creds field is absent: bootstrap, else a typed
  * failure.
  * @param entry - Single seed source.
- * @param creds - Caller credentials (bootstrap input).
- * @param config - Bank call config.
+ * @param scope - Credentials, config and the carry so far.
  * @returns Procedure with the resolved JsonValue.
  */
-function evalAbsentSeed(
-  entry: ISeedCarrySource,
-  creds: Creds,
-  config: IApiDirectCallConfig,
-): Procedure<JsonValue> {
+function evalAbsentSeed(entry: ISeedCarrySource, scope: ISeedScope): Procedure<JsonValue> {
   if (entry.bootstrap === undefined) return noBootstrapFail(entry.field);
-  return evalBootstrap(entry.bootstrap, creds, config);
+  return evalBootstrap(entry.bootstrap, scope);
 }
 
 /**
  * Evaluate one `ISeedCarrySource` entry: mirror the creds field when
  * present + non-empty, otherwise resolve the configured bootstrap.
  * @param entry - Single seed source.
- * @param creds - Caller credentials.
- * @param config - Bank call config.
+ * @param scope - Credentials, config and the carry so far.
  * @returns Procedure with the resolved JsonValue.
  */
-function evalSeedSource(
-  entry: ISeedCarrySource,
-  creds: Creds,
-  config: IApiDirectCallConfig,
-): Procedure<JsonValue> {
+function evalSeedSource(entry: ISeedCarrySource, scope: ISeedScope): Procedure<JsonValue> {
   if (entry.alwaysBootstrap !== undefined) return evalFreshSeed(entry);
-  const coerced = coerceCredsValue(creds[entry.field]);
+  const coerced = coerceCredsValue(scope.creds[entry.field]);
   if (isOk(coerced) && coerced.value !== '') return coerced;
-  return evalAbsentSeed(entry, creds, config);
+  return evalAbsentSeed(entry, scope);
 }
 
 /**
@@ -109,13 +105,13 @@ function hasSeedValue(value: JsonValue): boolean {
 
 /**
  * Apply one normalised seed entry to the carry accumulator.
- * @param ctx - Seed context (entry, creds, carry).
+ * @param ctx - Seed context (entry, creds, config, carry).
  * @returns Procedure with the mutated carry.
  */
 function applyOneSeed(ctx: IReduceSeedCtx): Procedure<CarryMut> {
   const entry = normaliseSeedEntry(ctx.entry);
   if (entry.ifAbsent === true && hasSeedValue(ctx.carry[entry.field])) return succeed(ctx.carry);
-  const proc = evalSeedSource(entry, ctx.creds, ctx.config);
+  const proc = evalSeedSource(entry, ctx);
   if (!isOk(proc)) return proc;
   ctx.carry[entry.field] = proc.value;
   return succeed(ctx.carry);

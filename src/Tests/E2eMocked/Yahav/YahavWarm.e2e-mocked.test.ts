@@ -76,7 +76,7 @@ describe('Yahav warm start', () => {
   );
 
   it.each(STALE_TOKENS)('skips $label and signs in cold', async stale => {
-    const staleToken = stale.build(cold.token);
+    const staleToken = await stale.build(cold.token);
     const run = await runWarm(staleToken);
     const trail = foldedTrail(run);
     expect(run.state.violations).toEqual([]);

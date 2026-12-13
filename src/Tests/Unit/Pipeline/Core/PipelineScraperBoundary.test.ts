@@ -1,6 +1,7 @@
 /**
  * Boundary validation through the public scraper: invalid options and
- * credentials fail before the enricher or a bank request.
+ * credentials fail before the enricher or a bank request, and an enricher
+ * that throws fails the run without its text.
  */
 
 import { jest } from '@jest/globals';
@@ -8,16 +9,31 @@ import { jest } from '@jest/globals';
 import { CompanyTypes } from '../../../../Definitions.js';
 import { ScraperErrorTypes } from '../../../../Scrapers/Base/ErrorTypes.js';
 import type { ScraperCredentials, ScraperOptions } from '../../../../Scrapers/Base/Interface.js';
+import ScraperError from '../../../../Scrapers/Base/ScraperError.js';
 import type { IPipelineDescriptor } from '../../../../Scrapers/Pipeline/Core/PipelineDescriptor.js';
 import PipelineScraper from '../../../../Scrapers/Pipeline/Core/PipelineScraper.js';
 import { MAX_ENCODED_CHARS } from '../../../../Scrapers/Pipeline/Mediator/ApiDirectCall/PersistentAuthEnvelope.js';
-import { succeed } from '../../../../Scrapers/Pipeline/Types/Procedure.js';
+import { type Procedure, succeed } from '../../../../Scrapers/Pipeline/Types/Procedure.js';
 import createScraper from '../../../../Scrapers/Registry/Factory.js';
 import { makeJwtExpiringInWithClaims } from '../../../Helpers/Jwt.js';
 import { makeStoredState } from '../Mediator/ApiDirectCall/Flow/DurableAuthFixtures.js';
 
 const START = new Date('2026-01-01');
 const ALL_BANKS = Object.values(CompanyTypes);
+/** Text a failing enrichment hook carries; it must never reach the result. */
+const HOOK_TEXT = 'hook text that must not surface';
+
+/** What an enrichment hook resolves to. */
+type EnrichResult = Promise<Procedure<ScraperCredentials>>;
+
+/**
+ * Throw synchronously, as a hook not written as `async` might.
+ * @param text - Error message.
+ * @returns Never; always throws.
+ */
+function failSync(text: string): never {
+  throw new ScraperError(text);
+}
 
 /**
  * Build options for one bank.
@@ -128,7 +144,10 @@ describe('PipelineScraper boundary', () => {
 
   it('does not enrich credentials the boundary rejects', async () => {
     const opts = options(CompanyTypes.Leumi);
-    const enrich = jest.fn((credentials: ScraperCredentials) => succeed(credentials));
+    const enrich = jest.fn((credentials: ScraperCredentials) => {
+      const enriched = succeed(credentials);
+      return Promise.resolve(enriched);
+    });
     const descriptor: IPipelineDescriptor = {
       options: opts,
       phases: [],
@@ -142,6 +161,26 @@ describe('PipelineScraper boundary', () => {
       errorMessage: 'Missing or malformed credentials: username',
     });
     expect(enrich).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['rejects', (): EnrichResult => Promise.reject(new RangeError(HOOK_TEXT)), 'RangeError'],
+    ['throws', (): EnrichResult => failSync(HOOK_TEXT), 'ScraperError'],
+  ] as const)('fails by error class when enrichment %s', async (_label, enrich, errorName) => {
+    const opts = options(CompanyTypes.Leumi);
+    const descriptor: IPipelineDescriptor = {
+      options: opts,
+      phases: [],
+      enrichCredentials: enrich,
+    };
+    const scraper = new PipelineScraper(opts, () => succeed(descriptor));
+    const result = await scraper.scrape({ username: 'u', password: 'p' });
+    expect(result).toMatchObject({
+      success: false,
+      errorType: ScraperErrorTypes.Generic,
+      errorMessage: `credential enrichment threw: ${errorName}`,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('validates and executes a snapshot of the caller options', async () => {

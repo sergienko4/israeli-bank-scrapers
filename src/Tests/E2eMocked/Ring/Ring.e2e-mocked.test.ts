@@ -56,7 +56,10 @@ const ISSUERS: readonly IRingIssuer[] = [
 ];
 
 /** A decoded warm carry bundle. */
-type PersistedBundle = Extract<ReturnType<typeof decodeWarmBundle>, { success: true }>['value'];
+type PersistedBundle = Extract<
+  Awaited<ReturnType<typeof decodeWarmBundle>>,
+  { success: true }
+>['value'];
 
 /** What one mocked run produced. */
 interface IRingRun {
@@ -271,10 +274,10 @@ const STEP_ZERO_FAULTS: readonly (readonly [RingFault, ScraperErrorTypes, string
  * @param issuer - The issuer under test.
  * @returns The decoded key and jar.
  */
-function persistedBundle(run: IRingRun, issuer: IRingIssuer): PersistedBundle {
+async function persistedBundle(run: IRingRun, issuer: IRingIssuer): Promise<PersistedBundle> {
   const token = run.result.persistentOtpToken ?? '';
   const provider = issuer.bank.toLowerCase();
-  const decoded = decodeWarmBundle(token, {
+  const decoded = await decodeWarmBundle(token, {
     provider,
     accounts: [RING_MOCK_CREDS.id, RING_MOCK_CREDS.card6Digits],
     tagKey: RING_MOCK_CREDS.password,
@@ -293,8 +296,9 @@ function persistedBundle(run: IRingRun, issuer: IRingIssuer): PersistedBundle {
  * @param issuer - The issuer under test.
  * @returns The key the caller would store.
  */
-function persistedKey(run: IRingRun, issuer: IRingIssuer): string {
-  return persistedBundle(run, issuer).carry.key;
+async function persistedKey(run: IRingRun, issuer: IRingIssuer): Promise<string> {
+  const bundle = await persistedBundle(run, issuer);
+  return bundle.carry.key;
 }
 
 /**
@@ -303,9 +307,9 @@ function persistedKey(run: IRingRun, issuer: IRingIssuer): string {
  * @param key - The device key.
  * @returns An encoded carry bundle with the session jar.
  */
-function warmToken(issuer: IRingIssuer, key: string): string {
+async function warmToken(issuer: IRingIssuer, key: string): Promise<string> {
   const provider = issuer.bank.toLowerCase();
-  const encoded = encodeWarmBundle(
+  const encoded = await encodeWarmBundle(
     {
       provider,
       accounts: [RING_MOCK_CREDS.id, RING_MOCK_CREDS.card6Digits],
@@ -336,9 +340,9 @@ describe.each(ISSUERS)('$bank browserless login', issuer => {
     expect(sent).toEqual(required);
     const udid = registeredUdid(run.calls);
     expect(udid).toBe(SYN_DEVICE_UDID);
-    const persisted = persistedKey(run, issuer);
+    const persisted = await persistedKey(run, issuer);
     expect(persisted).toBe(SYN_ISSUED_KEY);
-    const bundle = persistedBundle(run, issuer);
+    const bundle = await persistedBundle(run, issuer);
     expect(bundle.cookies).not.toBe(false);
     if (bundle.cookies !== false) {
       const names = bundle.cookies.map(cookie => cookie.name);
@@ -380,27 +384,29 @@ describe.each(ISSUERS)('$bank browserless login', issuer => {
     const expectedBcKey = ringBcKey(1);
     expect(coldBcKey).toBe(expectedBcKey);
     expect(warmBcKey).toBe(coldBcKey);
-    const warmBundle = persistedBundle(warm, issuer);
+    const warmBundle = await persistedBundle(warm, issuer);
     expect(warmBundle.carry.key).toBe(SYN_ISSUED_KEY);
     expect(warmBundle.carry.bcKey).toBe(coldBcKey);
   });
 
   it('falls back to exactly one cold login when the stored key is stale', async () => {
-    const creds = { ...RING_MOCK_CREDS, otpLongTermToken: warmToken(issuer, 'syn-ring-stale-key') };
+    const otpLongTermToken = await warmToken(issuer, 'syn-ring-stale-key');
+    const creds = { ...RING_MOCK_CREDS, otpLongTermToken };
     const run = await runRing({ issuer, creds });
     expect(run.result.success).toBe(true);
     expect(run.steps).toEqual([RESUME, ...COLD_STEPS]);
-    const persisted = persistedKey(run, issuer);
+    const persisted = await persistedKey(run, issuer);
     expect(persisted).toBe(SYN_ISSUED_KEY);
   });
 
   it('logs in cold once when the warm session expires before the card list', async () => {
-    const creds = { ...RING_MOCK_CREDS, otpLongTermToken: warmToken(issuer, SYN_STORED_KEY) };
+    const otpLongTermToken = await warmToken(issuer, SYN_STORED_KEY);
+    const creds = { ...RING_MOCK_CREDS, otpLongTermToken };
     const run = await runRing({ issuer, creds, fault: 'expireOnce' });
     expect(run.result.success).toBe(true);
     expect(run.steps).toEqual([...WARM_STEPS, RESUME, ...COLD_STEPS]);
     expect(run.result.accounts).toHaveLength(RING_MOCK_CARDS.length);
-    const persisted = persistedKey(run, issuer);
+    const persisted = await persistedKey(run, issuer);
     expect(persisted).toBe(SYN_ISSUED_KEY);
     const [expired, ...retried] = run.data.map(call => call.headers.get('bckey'));
     const warmKey = ringBcKey(1);
@@ -427,7 +433,8 @@ describe.each(ISSUERS)('$bank browserless login', issuer => {
   });
 
   it('fails without a cold re-login when the gateway refuses a warm run', async () => {
-    const creds = { ...RING_MOCK_CREDS, otpLongTermToken: warmToken(issuer, SYN_STORED_KEY) };
+    const otpLongTermToken = await warmToken(issuer, SYN_STORED_KEY);
+    const creds = { ...RING_MOCK_CREDS, otpLongTermToken };
     const run = await runRing({ issuer, creds, fault: 'refuseMonth' });
     expect(run.result.success).toBe(false);
     expect(run.result.errorType).toBe(ScraperErrorTypes.Generic);

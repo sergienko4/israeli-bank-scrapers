@@ -14,6 +14,7 @@ import type {
   ScraperOptions,
 } from '../../Base/Interface.js';
 import type { VoidResult } from '../../Base/Interfaces/CallbackTypes.js';
+import { errorNameOf } from '../Types/ErrorUtils.js';
 import { fail, isOk, type Procedure, succeed, toLegacy } from '../Types/Procedure.js';
 import validateBoundary from './BoundaryValidation.js';
 import normalizeCredentials from './CredentialAliases.js';
@@ -54,16 +55,29 @@ function snapshotOptions(options: ScraperOptions): ScraperOptions {
  * @param credentials - Normalized caller credentials.
  * @returns The enriched credentials, or the hook's failure.
  */
-function enrichedCredentials(
+async function enrichedCredentials(
   descriptor: IPipelineDescriptor,
   credentials: ScraperCredentials,
-): Procedure<ScraperCredentials> {
+): Promise<Procedure<ScraperCredentials>> {
   if (descriptor.enrichCredentials === undefined) return succeed(credentials);
   return descriptor.enrichCredentials(credentials);
 }
 
 /**
- * Enrich credentials, then run the descriptor.
+ * Turn a throw or rejection from the enrichment hook into a typed failure
+ * naming only the error class: the hook reads credentials, so its message
+ * never reaches the result.
+ * @param error - The caught value.
+ * @returns A `Generic` failure naming the error class.
+ */
+function enrichmentThrew(error: unknown): Procedure<ScraperCredentials> {
+  const errorName = errorNameOf(error);
+  return fail(ScraperErrorTypes.Generic, `credential enrichment threw: ${errorName}`);
+}
+
+/**
+ * Enrich credentials, then run the descriptor. A hook that throws or rejects
+ * — scrypt failing to get its memory, say — stops the run before a request.
  * @param descriptor - Built pipeline descriptor.
  * @param credentials - Normalized caller credentials.
  * @returns Legacy scrape result.
@@ -72,7 +86,7 @@ async function runEnriched(
   descriptor: IPipelineDescriptor,
   credentials: ScraperCredentials,
 ): Promise<IScraperScrapingResult> {
-  const enriched = enrichedCredentials(descriptor, credentials);
+  const enriched = await enrichedCredentials(descriptor, credentials).catch(enrichmentThrew);
   if (!isOk(enriched)) return toLegacy(enriched);
   return executePipeline(descriptor, enriched.value);
 }

@@ -2,12 +2,12 @@
  * WarmCarryBundle — the warm token of a bank whose warm login needs several
  * carry slots a cold login fills, and optionally the session jar too.
  *
- * <p>Wire form: `v1.` + unpadded base64url over UTF-8 JSON `{p, a, n, s, c?}`
- * — the provider tag, a 16-hex tag of the JSON array of the trimmed account
- * values (keyed HMAC from a scrypt-derived password/fallback key and the
- * per-token nonce `n`, legacy SHA-256 otherwise; never the values), exactly
- * the kept slots, and — only when the config keeps the jar — the cookies in
- * creation order.
+ * <p>Wire form: `v1.` + unpadded base64url over UTF-8 JSON
+ * `{p, a, n, k, s, c?}` — the provider tag, a 16-hex tag of the JSON array of
+ * the trimmed account values (keyed HMAC from a scrypt-derived password/
+ * fallback key, the per-token nonce `n` and the scrypt cost `k`, legacy
+ * SHA-256 otherwise; never the values), exactly the kept slots, and — only
+ * when the config keeps the jar — the cookies in creation order.
  *
  * <p>A token failing any check is refused with a reason from
  * {@link WARM_BUNDLE_REJECTIONS} — never a value, as the slots and jar hold a
@@ -25,9 +25,11 @@ import type { StoredJar } from './WarmCookieJar.js';
 import {
   accountsJson,
   accountsMatch,
+  hasTagFields,
   isListValue,
   isRecordValue,
   isStoredCookie,
+  type ITagFields,
   parseJsonBody,
   projectCookie,
   tagFields,
@@ -61,12 +63,16 @@ interface IWarmBundle {
 }
 
 /** The decoded `v1` envelope before its slots and jar are checked. */
-interface IBundleEnvelope extends JsonUnknownRecord {
+interface IBundleEnvelope extends JsonUnknownRecord, ITagFields {
   readonly p: string;
-  readonly a: string;
-  readonly n?: string;
   readonly s: JsonUnknownRecord;
 }
+
+/** A bundle or its rejection, once the tag is checked. */
+type BundleOutcome = Promise<Procedure<IWarmBundle>>;
+
+/** A token or its rejection, once the tag is derived. */
+type TokenOutcome = Promise<Procedure<string>>;
 
 /** Why a stored bundle was refused — logged as-is, so never a value. */
 const WARM_BUNDLE_REJECTIONS = {
@@ -124,11 +130,11 @@ function unwrapBody(token: string, maxChars: number): Procedure<string> {
 /**
  * Whether a parsed value is a `v1` bundle envelope.
  * @param value - Parsed token body.
- * @returns True for `{p: string, a: string, s: object}`.
+ * @returns True for `{p: string, s: object}` with checkable tag fields.
  */
 function isBundleEnvelope(value: JsonUnknown): value is IBundleEnvelope {
   if (!isRecordValue(value)) return false;
-  const isTagged = typeof value.p === 'string' && typeof value.a === 'string';
+  const isTagged = typeof value.p === 'string' && hasTagFields(value);
   return isTagged && isRecordValue(value.s);
 }
 
@@ -168,15 +174,13 @@ function readCookies(envelope: IBundleEnvelope, hasCookies: boolean): Procedure<
  * @param expected - Expected provider and account values.
  * @returns The first mismatch's rejection key, or false when it is theirs.
  */
-function ownerMismatch(
+async function ownerMismatch(
   envelope: IBundleEnvelope,
   expected: IWarmBundleIdentity,
-): WarmBundleRejection | false {
+): Promise<WarmBundleRejection | false> {
   if (envelope.p !== expected.provider) return 'provider';
-  const nonce = typeof envelope.n === 'string' ? envelope.n : '';
-  const key = nonce.length > 0 ? (expected.tagKey ?? '') : '';
-  if (!accountsMatch(envelope.a, expected.accounts, { key, salt: nonce })) return 'account';
-  return false;
+  const isOwner = await accountsMatch(envelope, expected.accounts, expected.tagKey);
+  return isOwner ? false : 'account';
 }
 
 /**
@@ -202,12 +206,9 @@ function readContents(
  * @param expected - Expected identity, slots and jar flag.
  * @returns The bundle, or the first failing check's rejection.
  */
-function checkEnvelope(
-  value: JsonUnknown,
-  expected: IWarmBundleExpectation,
-): Procedure<IWarmBundle> {
+async function checkEnvelope(value: JsonUnknown, expected: IWarmBundleExpectation): BundleOutcome {
   if (!isBundleEnvelope(value)) return reject('schema');
-  const mismatch = ownerMismatch(value, expected);
+  const mismatch = await ownerMismatch(value, expected);
   if (mismatch !== false) return reject(mismatch);
   return readContents(value, expected);
 }
@@ -218,11 +219,11 @@ function checkEnvelope(
  * @param bundle - Kept slots and, when kept, the jar in creation order.
  * @returns A `v1.` token, or the `unbound` rejection.
  */
-function encodeWarmBundle(identity: IWarmBundleIdentity, bundle: IWarmBundle): Procedure<string> {
+async function encodeWarmBundle(identity: IWarmBundleIdentity, bundle: IWarmBundle): TokenOutcome {
   if (isUnbound(identity.accounts)) return reject('unbound');
-  const accounts = accountsJson(identity.accounts);
-  const tag = tagFields(accounts, identity.tagKey ?? '');
   const jar = bundle.cookies === false ? {} : { c: bundle.cookies.map(projectCookie) };
+  const accounts = accountsJson(identity.accounts);
+  const tag = await tagFields(accounts, identity.tagKey);
   const json = JSON.stringify({ p: identity.provider, ...tag, s: bundle.carry, ...jar });
   const token = wrapJsonText(json);
   return succeed(token);
@@ -236,7 +237,7 @@ function encodeWarmBundle(identity: IWarmBundleIdentity, bundle: IWarmBundle): P
  * @param expected - Expected identity, slots, jar flag and size limit.
  * @returns The bundle, or the first failing check's rejection.
  */
-function decodeWarmBundle(token: string, expected: IWarmBundleExpectation): Procedure<IWarmBundle> {
+async function decodeWarmBundle(token: string, expected: IWarmBundleExpectation): BundleOutcome {
   if (isUnbound(expected.accounts)) return reject('unbound');
   const text = unwrapBody(token, expected.maxChars);
   if (!isOk(text)) return text;

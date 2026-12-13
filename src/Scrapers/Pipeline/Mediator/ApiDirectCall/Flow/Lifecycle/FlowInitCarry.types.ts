@@ -21,13 +21,19 @@ type Creds = Readonly<Record<string, unknown>>;
 /** One seed-source entry can be a bare field name or a full source spec. */
 type SeedSourceEntry = string | ISeedCarrySource;
 
+/** What a seed is evaluated against: credentials, config and the carry so far. */
+interface ISeedScope {
+  readonly creds: Creds;
+  readonly config: IApiDirectCallConfig;
+  readonly carry: Readonly<CarryMut>;
+}
+
 /** Args bundle for `bootstrapJwtClaim` — preserves the 3-param ceiling. */
 interface IJwtClaimArgs {
   readonly from: string;
   readonly claim: string;
   readonly optional: boolean;
-  readonly creds: Creds;
-  readonly config: IApiDirectCallConfig;
+  readonly scope: ISeedScope;
 }
 
 /** Args bundle for `resolveDerivedPart` — keeps params ≤3. */
@@ -59,11 +65,10 @@ interface IStepJsonPathArgs {
   readonly ctx: IWalkJsonCtx;
 }
 
-/** Args bundle for `makeJwtClaimArgs` — bootstrap descriptor + creds. */
+/** Args bundle for `makeJwtClaimArgs` — bootstrap descriptor + seed scope. */
 interface IMakeJwtClaimArgs {
   readonly bootstrap: Extract<SeedCarryBootstrapKind, { kind: 'jwt-claim' }>;
-  readonly creds: Creds;
-  readonly config: IApiDirectCallConfig;
+  readonly scope: ISeedScope;
 }
 
 /** Shared context across derivedCarry entries — creds + config + carry. */
@@ -94,11 +99,9 @@ interface IPartRule {
 }
 
 /** Bundle for `reduceSeed` — carries the loop's stable context. */
-interface IReduceSeedCtx {
+interface IReduceSeedCtx extends ISeedScope {
   readonly entry: SeedSourceEntry;
-  readonly creds: Creds;
   readonly carry: CarryMut;
-  readonly config: IApiDirectCallConfig;
 }
 
 /** Bundle for `reduceDerivedPart` — one part RefToken + eval context. */
@@ -129,6 +132,7 @@ export type {
   IReduceDerivedPartCtx,
   IReduceSeedCtx,
   IResolveDerivedPartArgs,
+  ISeedScope,
   IStepJsonPathArgs,
   IWalkConfigArgs,
   IWalkJsonCtx,

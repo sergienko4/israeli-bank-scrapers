@@ -79,8 +79,8 @@ interface IFinishFlowArgs {
  * @param input - Run args, slot, and successful flow result.
  * @returns Authorization header value.
  */
-function finishFlow(input: IFinishFlowArgs): string {
-  const longTermToken = exportWarmToken(input.args, input.result);
+async function finishFlow(input: IFinishFlowArgs): Promise<string> {
+  const longTermToken = await exportWarmToken(input.args, input.result);
   handOffCookies(input.args, input.slot);
   const shouldReplaceEmpty = isBoundWarmToken(input.args.config);
   captureFlowResult(input.slot, { ...input.result, longTermToken }, shouldReplaceEmpty);
@@ -137,7 +137,7 @@ async function runFlowAndCapture(
   const flowArgs = toFlowArgs(args);
   const flowProc = await runSmsOtpFlow(flowArgs);
   if (!isOk(flowProc)) return flowProc;
-  const headerValue = finishFlow({ args, slot, result: flowProc.value });
+  const headerValue = await finishFlow({ args, slot, result: flowProc.value });
   return succeed(headerValue);
 }
 
@@ -237,7 +237,7 @@ async function primeInitialImpl(args: IPrimeArgs): Promise<Procedure<string>> {
   if (durable !== undefined) return primeDurable(args, durable, runConfiguredFlow);
   const { config, bus, ctx, creds, slot } = args;
   const flowBase = { config, bus, creds, companyId: ctx.companyId };
-  const initialCarry = restoreWarmSeed({ config, bus, creds });
+  const initialCarry = await restoreWarmSeed({ config, bus, creds });
   openPrimeCycle(args, initialCarry !== false);
   if (initialCarry === false) return runConfiguredFlow(flowBase, slot);
   return runWarmAttempt({ ...flowBase, initialCarry }, slot);

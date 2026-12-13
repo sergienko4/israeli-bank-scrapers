@@ -174,6 +174,12 @@ type IWarmRunArgs = Pick<IRunFlowArgs, 'config' | 'bus' | 'creds'>;
 /** The carry a resumed flow starts from. */
 type WarmCarry = Readonly<Record<string, JsonValue>>;
 
+/** The carry a stored token restores, or false when the cold login runs. */
+type WarmRestore = Promise<WarmCarry | false>;
+
+/** The token a finished flow publishes for the next warm start ('' for none). */
+type WarmPublish = Promise<string>;
+
 /** Args for makeWarmArgs — respects 3-param ceiling. */
 interface IMakeWarmArgs {
   readonly config: IApiDirectCallConfig;
@@ -243,4 +249,6 @@ export type {
   PersistentAuthMode,
   RunConfiguredFlow,
   WarmCarry,
+  WarmPublish,
+  WarmRestore,
 };

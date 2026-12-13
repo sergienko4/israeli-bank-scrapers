@@ -2,11 +2,11 @@
  * WarmRawCarry — the provider/account-bound envelope for a warm token whose
  * payload is one raw carry string: a login hash, a device key or a JWT.
  *
- * <p>Wire form: `v1.` + unpadded base64url over UTF-8 JSON `{p, a, n, v}` —
- * the provider tag, a 16-hex account tag (never the account values), a
- * per-token nonce and the raw value. A token without the `v1.` prefix is a
- * pre-envelope raw token and is still accepted unchanged; the envelope only
- * binds tokens minted now.
+ * <p>Wire form: `v1.` + unpadded base64url over UTF-8 JSON `{p, a, n, k, v}`
+ * — the provider tag, a 16-hex account tag (never the account values), the
+ * per-token nonce and scrypt cost of a keyed tag, and the raw value. A token
+ * without the `v1.` prefix is a pre-envelope raw token and is still accepted
+ * unchanged; the envelope only binds tokens minted now.
  */
 
 import { ScraperErrorTypes } from '../../../../Base/ErrorTypes.js';
@@ -16,7 +16,9 @@ import { fail, isOk, succeed } from '../../../Types/Procedure.js';
 import {
   accountsJson,
   accountsMatch,
+  hasTagFields,
   isRecordValue,
+  type ITagFields,
   parseJsonBody,
   tagFields,
   WARM_TOKEN_PREFIX,
@@ -37,12 +39,16 @@ interface IRawCarryExpectation extends IRawCarryIdentity {
 }
 
 /** The decoded `v1` envelope before the raw value is read. */
-interface IRawCarryEnvelope extends JsonUnknownRecord {
+interface IRawCarryEnvelope extends JsonUnknownRecord, ITagFields {
   readonly p: string;
-  readonly a: string;
-  readonly n?: string;
   readonly v: string;
 }
+
+/** A raw token or its rejection, once the tag is checked. */
+type RawCarryOutcome = Promise<Procedure<string>>;
+
+/** The only fields an envelope may hold. */
+const ENVELOPE_FIELDS: ReadonlySet<string> = new Set(['p', 'a', 'n', 'k', 'v']);
 
 /** Why a stored raw token was refused — logged as-is, so never a value. */
 const WARM_RAW_CARRY_REJECTIONS = {
@@ -81,15 +87,13 @@ function isUnbound(accounts: readonly string[]): boolean {
 /**
  * Whether a parsed value is a `v1` raw-carry envelope.
  * @param value - Parsed token body.
- * @returns True for `{p: string, a: string, v: string}`.
+ * @returns True for `{p: string, v: string}` with checkable tag fields and no other field.
  */
 function isRawCarryEnvelope(value: JsonUnknown): value is IRawCarryEnvelope {
   if (!isRecordValue(value)) return false;
-  const isTagged = typeof value.p === 'string' && typeof value.a === 'string';
-  const isValue = typeof value.v === 'string';
-  const hasNonce = value.n === undefined || typeof value.n === 'string';
-  const keyCount = Object.keys(value).length;
-  return isTagged && isValue && hasNonce && (keyCount === 3 || keyCount === 4);
+  const isTagged = typeof value.p === 'string' && hasTagFields(value);
+  const isClosed = Object.keys(value).every((field): boolean => ENVELOPE_FIELDS.has(field));
+  return isTagged && typeof value.v === 'string' && isClosed;
 }
 
 /**
@@ -114,15 +118,13 @@ function unwrapBody(token: string, maxChars: number): Procedure<string> {
  * @param expected - Expected provider and account values.
  * @returns The first mismatch's rejection key, or false when it is theirs.
  */
-function ownerRejection(
+async function ownerRejection(
   value: IRawCarryEnvelope,
   expected: IRawCarryIdentity,
-): WarmRawCarryRejection | false {
+): Promise<WarmRawCarryRejection | false> {
   if (value.p !== expected.provider) return 'provider';
-  const nonce = typeof value.n === 'string' ? value.n : '';
-  const key = nonce.length > 0 ? (expected.tagKey ?? '') : '';
-  if (!accountsMatch(value.a, expected.accounts, { key, salt: nonce })) return 'account';
-  return false;
+  const isOwner = await accountsMatch(value, expected.accounts, expected.tagKey);
+  return isOwner ? false : 'account';
 }
 
 /**
@@ -131,9 +133,9 @@ function ownerRejection(
  * @param expected - Expected identity.
  * @returns The raw value, or the first failing check's rejection.
  */
-function checkEnvelope(value: JsonUnknown, expected: IRawCarryIdentity): Procedure<string> {
+async function checkEnvelope(value: JsonUnknown, expected: IRawCarryIdentity): RawCarryOutcome {
   if (!isRawCarryEnvelope(value)) return reject('schema');
-  const mismatch = ownerRejection(value, expected);
+  const mismatch = await ownerRejection(value, expected);
   if (mismatch !== false) return reject(mismatch);
   if (value.v.length === 0) return reject('value');
   return succeed(value.v);
@@ -145,11 +147,11 @@ function checkEnvelope(value: JsonUnknown, expected: IRawCarryIdentity): Procedu
  * @param value - Raw carry to keep.
  * @returns A `v1.` token, or the `unbound` rejection.
  */
-function encodeRawCarry(identity: IRawCarryIdentity, value: string): Procedure<string> {
+async function encodeRawCarry(identity: IRawCarryIdentity, value: string): RawCarryOutcome {
   if (isUnbound(identity.accounts)) return reject('unbound');
   if (value.length === 0) return reject('value');
   const accounts = accountsJson(identity.accounts);
-  const tag = tagFields(accounts, identity.tagKey ?? '');
+  const tag = await tagFields(accounts, identity.tagKey);
   const json = JSON.stringify({ p: identity.provider, ...tag, v: value });
   const token = wrapJsonText(json);
   return succeed(token);
@@ -163,7 +165,7 @@ function encodeRawCarry(identity: IRawCarryIdentity, value: string): Procedure<s
  * @param expected - Expected identity and size limit.
  * @returns The raw value, or the first failing check's rejection.
  */
-function decodeRawCarry(token: string, expected: IRawCarryExpectation): Procedure<string> {
+async function decodeRawCarry(token: string, expected: IRawCarryExpectation): RawCarryOutcome {
   if (isUnbound(expected.accounts)) return reject('unbound');
   const text = unwrapBody(token, expected.maxChars);
   if (!isOk(text)) return text;

@@ -125,11 +125,11 @@ function expectationOf(source: IWarmTokenSource): WarmExpectation {
  * @param source - Warm token, its config and the seed slot.
  * @returns The seed, or '' when the token is absent or unusable.
  */
-function carriedSeed(source: IWarmTokenSource): string {
+async function carriedSeed(source: IWarmTokenSource): Promise<string> {
   const token = suppliedValue(source.credentials, source.warmStart.credsField);
   if (token === '') return '';
   const expected = expectationOf(source);
-  const decoded = decodeWarmBundle(token, expected);
+  const decoded = await decodeWarmBundle(token, expected);
   return isOk(decoded) ? decoded.value.carry[source.seedSlot] : '';
 }
 
@@ -140,11 +140,11 @@ function carriedSeed(source: IWarmTokenSource): string {
  * @param warmStart - Bank warm-start config, when present.
  * @returns The token seed, or '' when no usable token exists.
  */
-function tokenSeedOf(
+async function tokenSeedOf(
   credentials: ScraperCredentials,
   config: IDeviceIdentityConfig,
   warmStart?: IWarmStartConfig,
-): string {
+): Promise<string> {
   if (warmStart?.kind !== 'carry-bundle') return '';
   if (!warmStart.slots.includes(config.seedSlot)) return '';
   return carriedSeed({ credentials, warmStart, seedSlot: config.seedSlot });
@@ -167,10 +167,13 @@ function signatureSeedOf(deviceSeed: string, scope: string): string {
  * @param credentials - Caller credentials.
  * @returns The seeds, or a typed failure.
  */
-function seedsOf(runtime: IRuntime, credentials: ScraperCredentials): Procedure<IDeviceSeeds> {
+async function seedsOf(
+  runtime: IRuntime,
+  credentials: ScraperCredentials,
+): Promise<Procedure<IDeviceSeeds>> {
   const scope = suppliedValue(credentials, runtime.config.scopeField);
   if (scope === '') return fail(ScraperErrorTypes.Generic, MISSING_SCOPE);
-  const stored = tokenSeedOf(credentials, runtime.config, runtime.warmStart);
+  const stored = await tokenSeedOf(credentials, runtime.config, runtime.warmStart);
   const deviceSeed = stored !== '' ? stored : randomBytes(SEED_BYTES).toString('hex');
   return succeed({ deviceSeed, signatureSeed: signatureSeedOf(deviceSeed, scope) });
 }
@@ -212,8 +215,8 @@ function signatureOf(
  * @param credentials - Caller credentials.
  * @returns Enriched credentials, or a typed failure.
  */
-function ensureFor(runtime: IRuntime, credentials: ScraperCredentials): Enriched {
-  const seeds = seedsOf(runtime, credentials);
+async function ensureFor(runtime: IRuntime, credentials: ScraperCredentials): Promise<Enriched> {
+  const seeds = await seedsOf(runtime, credentials);
   if (!isOk(seeds)) return seeds;
   const signature = signatureOf(runtime, credentials, seeds.value.signatureSeed);
   if (!isOk(signature)) return signature;
@@ -233,7 +236,7 @@ function providerOf(runtime: IRuntime): Procedure<IDeviceIdentityProvider> {
    * @param credentials - Caller credentials.
    * @returns Enriched credentials, or a typed failure.
    */
-  const ensure = (credentials: ScraperCredentials): Procedure<ScraperCredentials> =>
+  const ensure = (credentials: ScraperCredentials): Promise<Enriched> =>
     ensureFor(runtime, credentials);
   return succeed({ ensure });
 }

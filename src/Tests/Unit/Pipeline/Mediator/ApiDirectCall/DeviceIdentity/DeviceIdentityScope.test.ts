@@ -65,8 +65,8 @@ function androidIdOf(signature: string): string {
  * @param seed - Device seed.
  * @returns The carry-bundle token.
  */
-function tokenOf(user: string, seed: string): string {
-  const encoded = encodeWarmBundle(
+async function tokenOf(user: string, seed: string): Promise<string> {
+  const encoded = await encodeWarmBundle(
     { provider: 'test', accounts: [user] },
     { carry: { deviceSeed: seed }, cookies: false },
   );
@@ -75,22 +75,22 @@ function tokenOf(user: string, seed: string): string {
 }
 
 describe('device-identity token seed', () => {
-  it('derives the same identity from the same token and a different one per user', () => {
+  it('derives the same identity from the same token and a different one per user', async () => {
     const enricher = deviceIdentityEnricherOf(CONFIG, WARM);
     if (!enricher.has) throw new ScraperError('device identity enricher missing');
-    const tokenA = tokenOf('user-a', '0123456789abcdef');
-    const tokenB = tokenOf('user-b', 'fedcba9876543210');
-    const first = enricher.value({
+    const tokenA = await tokenOf('user-a', '0123456789abcdef');
+    const tokenB = await tokenOf('user-b', 'fedcba9876543210');
+    const first = await enricher.value({
       userCode: 'user-a',
       password: 'pass-a',
       otpLongTermToken: tokenA,
     });
-    const again = enricher.value({
+    const again = await enricher.value({
       userCode: 'user-a',
       password: 'pass-a',
       otpLongTermToken: tokenA,
     });
-    const other = enricher.value({
+    const other = await enricher.value({
       userCode: 'user-b',
       password: 'pass-b',
       otpLongTermToken: tokenB,
@@ -106,18 +106,18 @@ describe('device-identity token seed', () => {
     expect(otherId).not.toBe(firstId);
   });
 
-  it('binds the same seed to each user, so their signatures differ', () => {
+  it('binds the same seed to each user, so their signatures differ', async () => {
     const enricher = deviceIdentityEnricherOf(CONFIG, WARM);
     if (!enricher.has) throw new ScraperError('device identity enricher missing');
     const sharedSeed = '0123456789abcdef';
-    const tokenA = tokenOf('user-a', sharedSeed);
-    const tokenB = tokenOf('user-b', sharedSeed);
-    const first = enricher.value({
+    const tokenA = await tokenOf('user-a', sharedSeed);
+    const tokenB = await tokenOf('user-b', sharedSeed);
+    const first = await enricher.value({
       userCode: 'user-a',
       password: 'pass-a',
       otpLongTermToken: tokenA,
     });
-    const second = enricher.value({
+    const second = await enricher.value({
       userCode: 'user-b',
       password: 'pass-b',
       otpLongTermToken: tokenB,
@@ -130,11 +130,11 @@ describe('device-identity token seed', () => {
     expect(firstId).not.toBe(secondId);
   });
 
-  it('uses a fresh seed when the token is absent', () => {
+  it('uses a fresh seed when the token is absent', async () => {
     const enricher = deviceIdentityEnricherOf(CONFIG, WARM);
     if (!enricher.has) throw new ScraperError('device identity enricher missing');
-    const first = enricher.value({ userCode: 'user-a', password: 'pass-a' });
-    const second = enricher.value({ userCode: 'user-a', password: 'pass-a' });
+    const first = await enricher.value({ userCode: 'user-a', password: 'pass-a' });
+    const second = await enricher.value({ userCode: 'user-a', password: 'pass-a' });
     const firstSignature = signatureOf(first);
     const secondSignature = signatureOf(second);
     const firstId = androidIdOf(firstSignature);

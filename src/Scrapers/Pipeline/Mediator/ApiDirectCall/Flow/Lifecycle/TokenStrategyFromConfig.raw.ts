@@ -18,7 +18,12 @@ import {
   readCredsString,
   skipWarmRestore,
 } from './TokenStrategyFromConfig.shared.js';
-import type { IWarmRunArgs, WarmCarry } from './TokenStrategyFromConfig.types.js';
+import type {
+  IWarmRunArgs,
+  WarmCarry,
+  WarmPublish,
+  WarmRestore,
+} from './TokenStrategyFromConfig.types.js';
 
 /** A replayable raw value: printable ASCII, within the token cap. */
 const PRINTABLE_ASCII = /^[\x20-\x7E]+$/;
@@ -76,7 +81,7 @@ function decodeBoundRaw(
   args: IWarmRunArgs,
   warm: IBoundCarryWarm,
   stored: string,
-): Procedure<string> {
+): Promise<Procedure<string>> {
   const expected = rawExpected(args, warm);
   return decodeRawCarry(stored, expected);
 }
@@ -89,11 +94,11 @@ function decodeBoundRaw(
  * @param stored - Stored token.
  * @returns The seeded carry, or false when the envelope is refused.
  */
-function restoreRawCarry(
+async function restoreRawCarry(
   args: IWarmRunArgs,
   warm: ICarryWarmStart,
   stored: string,
-): WarmCarry | false {
+): WarmRestore {
   if (!isBoundRawWarm(warm) || !isRawCarryToken(stored)) return seededRaw(args, warm, stored);
   return restoreBoundRaw(args, warm, stored);
 }
@@ -105,12 +110,12 @@ function restoreRawCarry(
  * @param stored - Stored envelope.
  * @returns The seeded carry, or false when the envelope is refused.
  */
-function restoreBoundRaw(
+async function restoreBoundRaw(
   args: IWarmRunArgs,
   warm: IBoundCarryWarm,
   stored: string,
-): WarmCarry | false {
-  const decoded = decodeBoundRaw(args, warm, stored);
+): WarmRestore {
+  const decoded = await decodeBoundRaw(args, warm, stored);
   if (!isOk(decoded)) return skipWarmRestore(warm.credsField, decoded.errorMessage);
   return seededRaw(args, warm, decoded.value);
 }
@@ -130,22 +135,34 @@ function seededRaw(args: IWarmRunArgs, warm: ICarryWarmStart, raw: string): Warm
 }
 
 /**
+ * The token a bound export publishes: the envelope when it fits, else the raw
+ * value it wraps.
+ * @param encoded - The encoded envelope, or its rejection.
+ * @param raw - The flow's long-term token.
+ * @param credsField - Creds field the token is stored under.
+ * @returns The published token, or '' when it does not fit.
+ */
+function publishedRaw(encoded: Procedure<string>, raw: string, credsField: string): string {
+  const limit = { credsField, maxTokenChars: MAX_ACCESS_TOKEN_CHARS };
+  if (!isOk(encoded)) return publishWithin(limit, encoded);
+  if (encoded.value.length <= MAX_ACCESS_TOKEN_CHARS) return encoded.value;
+  // The envelope grew past the ceiling; the raw value itself still fits.
+  const fallback = succeed(raw);
+  return publishWithin(limit, fallback);
+}
+
+/**
  * Encode a finished flow's raw token when the config binds one.
  * @param args - Run and credentials.
  * @param warm - Carry warm start.
  * @param raw - The flow's long-term token.
  * @returns The published token, or '' when it does not fit.
  */
-function exportRawCarry(args: IWarmRunArgs, warm: ICarryWarmStart, raw: string): string {
+async function exportRawCarry(args: IWarmRunArgs, warm: ICarryWarmStart, raw: string): WarmPublish {
   if (!isBoundRawWarm(warm) || raw.length === 0) return raw;
   const identity = rawExpected(args, warm);
-  const encoded = encodeRawCarry(identity, raw);
-  const limit = { credsField: warm.credsField, maxTokenChars: MAX_ACCESS_TOKEN_CHARS };
-  if (!isOk(encoded)) return publishWithin(limit, encoded);
-  if (encoded.value.length <= MAX_ACCESS_TOKEN_CHARS) return encoded.value;
-  // The envelope grew past the ceiling; the raw value itself still fits.
-  const fallback = succeed(raw);
-  return publishWithin(limit, fallback);
+  const encoded = await encodeRawCarry(identity, raw);
+  return publishedRaw(encoded, raw, warm.credsField);
 }
 
 export { exportRawCarry, restoreRawCarry };

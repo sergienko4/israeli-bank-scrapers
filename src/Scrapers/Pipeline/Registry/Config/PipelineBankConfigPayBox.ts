@@ -132,14 +132,14 @@ const PAYBOX_API_DIRECT_CALL: IApiDirectCallConfig = {
   signer: PAYBOX_LOGIN_SIGNER,
   seedCarryFromCreds: [
     { field: 'deviceId16Hex', bootstrap: { kind: 'sha256-prefix-16', from: 'phoneNumber' } },
-    // Warm-start seeds: extract `uId` from the cached JWT's `pl.uId`
-    // claim so the class-y scrape bodies can reference `$ref: carry.uId`
-    // even when the login steps that would otherwise extract it are
-    // skipped via `warmStart.fromStepIndex`. Marked `optional: true`
-    // so the cold path (no cached `otpLongTermToken` in creds) doesn't
-    // fail at carry init — the SMS-OTP flow's third step
-    // (`LOGIN_BY_SMS_STEP.extractsToCarry.uId`) fills the same slot
-    // from the live login response.
+    // Warm-start seed: `uId` is the `pl.uId` claim of the JWT the warm
+    // restore seeded into `carry.token`, so the class-y scrape bodies can
+    // reference `$ref: carry.uId` even when the login steps that would
+    // otherwise extract it are skipped via `warmStart.fromStepIndex`.
+    // Marked `optional: true` so the cold path (no stored token, or one
+    // the restore refused) doesn't fail at carry init — the SMS-OTP
+    // flow's third step (`LOGIN_BY_SMS_STEP.extractsToCarry.uId`) fills
+    // the same slot from the live login response.
     {
       field: 'uId',
       bootstrap: {

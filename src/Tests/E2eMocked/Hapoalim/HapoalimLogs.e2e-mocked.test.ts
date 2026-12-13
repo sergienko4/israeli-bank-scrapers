@@ -160,7 +160,7 @@ describe('Hapoalim browserless logs', () => {
     it.each(WARM_TOKENS.SKIPPABLE_TOKENS)(
       'names why it skips $label, never the token',
       async stale => {
-        const token = stale.build(cold.token);
+        const token = await stale.build(cold.token);
         await runWarm(token);
         const emitted = LOG_LINES.join('');
         const leaked = leakedOf([token]);

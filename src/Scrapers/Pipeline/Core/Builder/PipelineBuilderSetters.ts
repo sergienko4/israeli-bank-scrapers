@@ -25,7 +25,7 @@ interface IBuilderState {
   error: string;
   apiDirectScrape: AnyApiDirectScrapeShape | false;
   apiDirectConfig: IApiDirectCallConfig | false;
-  enrichCredentials?: (credentials: ScraperCredentials) => Procedure<ScraperCredentials>;
+  enrichCredentials?: (credentials: ScraperCredentials) => Promise<Procedure<ScraperCredentials>>;
 }
 
 /** Default values for an empty builder state — split to keep the factory ≤ 15 LOC. */

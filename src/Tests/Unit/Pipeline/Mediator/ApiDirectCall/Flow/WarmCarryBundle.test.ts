@@ -43,38 +43,40 @@ type BundleIdentity = Parameters<typeof encodeWarmBundle>[0];
  * @param bundle - Carry slots and jar.
  * @returns A `v1.` token.
  */
-function encodeOk(identity: BundleIdentity, bundle: IWarmBundle): string {
-  const token = encodeWarmBundle(identity, bundle);
+async function encodeOk(identity: BundleIdentity, bundle: IWarmBundle): Promise<string> {
+  const token = await encodeWarmBundle(identity, bundle);
   assertOk(token);
   return token.value;
 }
 
-const GOOD = encodeOk(IDENTITY, WITH_JAR);
-const GOOD_NO_JAR = encodeOk(IDENTITY, WITHOUT_JAR);
+const TAG_KEY = 'syn-password';
+const NONCE = '00112233445566778899aabbccddeeff';
+const GOOD = await encodeOk(IDENTITY, WITH_JAR);
+const GOOD_NO_JAR = await encodeOk(IDENTITY, WITHOUT_JAR);
+const KEYED = await encodeOk({ ...IDENTITY, tagKey: TAG_KEY }, WITH_JAR);
 
 /** What a decode is checked against. */
 interface IDecodeOpts {
   readonly maxChars?: number;
   readonly hasCookies?: boolean;
   readonly accounts?: readonly string[];
+  readonly tagKey?: string;
 }
 
 /**
  * Decode a token against the test identity and slots.
  * @param token - Stored token.
- * @param opts - Overrides for the limit, jar flag and accounts.
+ * @param opts - Overrides for the limit, jar flag, accounts and key.
  * @returns The decoded bundle, or the rejection.
  */
-function decode(token: string, opts: IDecodeOpts = {}): Procedure<IWarmBundle> {
-  const accounts = opts.accounts ?? ACCOUNTS;
-  const maxChars = opts.maxChars ?? LIMIT;
-  const hasCookies = opts.hasCookies ?? true;
+function decode(token: string, opts: IDecodeOpts = {}): Promise<Procedure<IWarmBundle>> {
   return decodeWarmBundle(token, {
     provider: PROVIDER,
-    accounts,
+    accounts: ACCOUNTS,
     slots: SLOTS,
-    hasCookies,
-    maxChars,
+    hasCookies: true,
+    maxChars: LIMIT,
+    ...opts,
   });
 }
 
@@ -101,70 +103,49 @@ function bodyOf(token: string): string {
   return bytes.toString('utf8');
 }
 
-describe('carry-bundle keyed account tag', () => {
-  const tagKey = 'syn-password';
+/**
+ * Read a token's tag fields.
+ * @param token - A `v1.` token.
+ * @returns The parsed envelope's tag fields.
+ */
+function tagView(token: string): { readonly a: string; readonly n: string; readonly k?: number } {
+  const body = bodyOf(token);
+  return JSON.parse(body) as { a: string; n: string; k?: number };
+}
 
-  it('writes an HMAC tag when a key is supplied', (): void => {
-    const token = encodeOk({ ...IDENTITY, tagKey: tagKey }, WITH_JAR);
-    const body = bodyOf(token);
-    const parsed = JSON.parse(body) as { a: string; n: string };
-    const tag = expectedTag(ACCOUNTS_JSON, tagKey, parsed.n);
+describe('carry-bundle keyed account tag', () => {
+  const accountFailure = fail(ScraperErrorTypes.Generic, WARM_BUNDLE_REJECTIONS.account);
+
+  it('writes an HMAC tag at the stored 2^17 cost when a key is supplied', (): void => {
+    const parsed = tagView(KEYED);
+    const tag = expectedTag(ACCOUNTS_JSON, TAG_KEY, parsed.n);
+    expect(parsed.k).toBe(17);
     expect(parsed.a).toBe(tag);
   });
 
-  it('uses a fresh nonce for every token', (): void => {
-    const first = encodeOk({ ...IDENTITY, tagKey }, WITH_JAR);
-    const second = encodeOk({ ...IDENTITY, tagKey }, WITH_JAR);
-    const firstBody = bodyOf(first);
-    const secondBody = bodyOf(second);
-    const firstParsed = JSON.parse(firstBody) as { a: string; n: string };
-    const secondParsed = JSON.parse(secondBody) as { a: string; n: string };
+  it('uses a fresh nonce for every token', async (): Promise<void> => {
+    const second = await encodeOk({ ...IDENTITY, tagKey: TAG_KEY }, WITH_JAR);
+    const firstParsed = tagView(KEYED);
+    const secondParsed = tagView(second);
     expect(firstParsed.n).not.toBe(secondParsed.n);
     expect(firstParsed.a).not.toBe(secondParsed.a);
   });
 
-  it('opens a keyed token only with the same key', (): void => {
-    const token = encodeOk({ ...IDENTITY, tagKey: tagKey }, WITH_JAR);
-    const opened = decodeWarmBundle(token, {
-      ...IDENTITY,
-      tagKey: tagKey,
-      slots: SLOTS,
-      hasCookies: true,
-      maxChars: LIMIT,
-    });
-    const refused = decodeWarmBundle(token, {
-      ...IDENTITY,
-      tagKey: 'syn-other',
-      slots: SLOTS,
-      hasCookies: true,
-      maxChars: LIMIT,
-    });
-    const accountFailure = fail(ScraperErrorTypes.Generic, WARM_BUNDLE_REJECTIONS.account);
+  it('opens a keyed token only with the same key', async (): Promise<void> => {
+    const opened = await decode(KEYED, { tagKey: TAG_KEY });
+    const refused = await decode(KEYED, { tagKey: 'syn-other' });
     assertOk(opened);
     expect(refused).toEqual(accountFailure);
   });
 
-  it('rejects a nonce-bearing envelope with an unkeyed tag', (): void => {
-    const token = wrapObject({
-      p: PROVIDER,
-      a: ACCOUNT_TAG,
-      n: '00112233445566778899aabbccddeeff',
-      s: CARRY,
-      c: WARM_COOKIES,
-    });
-    const decoded = decode(token);
-    const accountFailure = fail(ScraperErrorTypes.Generic, WARM_BUNDLE_REJECTIONS.account);
+  it('rejects a nonce-bearing envelope with an unkeyed tag', async (): Promise<void> => {
+    const token = wrapObject({ p: PROVIDER, a: ACCOUNT_TAG, n: NONCE, s: CARRY, c: WARM_COOKIES });
+    const decoded = await decode(token);
     expect(decoded).toEqual(accountFailure);
   });
 
-  it('still opens a legacy unkeyed token when a key is supplied', (): void => {
-    const opened = decodeWarmBundle(GOOD, {
-      ...IDENTITY,
-      tagKey: tagKey,
-      slots: SLOTS,
-      hasCookies: true,
-      maxChars: LIMIT,
-    });
+  it('still opens a legacy unkeyed token when a key is supplied', async (): Promise<void> => {
+    const opened = await decode(GOOD, { tagKey: TAG_KEY });
     assertOk(opened);
   });
 });
@@ -203,18 +184,23 @@ const REJECTED: readonly IRejectCase[] = [
     reason: 'schema',
   },
   {
+    label: 'a cost outside the allowlist',
+    token: wrapObject({ ...ENVELOPE, n: NONCE, k: 30 }),
+    reason: 'schema',
+  },
+  {
     label: 'another provider',
-    token: encodeOk({ ...IDENTITY, provider: 'syn-other' }, WITH_JAR),
+    token: await encodeOk({ ...IDENTITY, provider: 'syn-other' }, WITH_JAR),
     reason: 'provider',
   },
   {
     label: 'other account values',
-    token: encodeOk({ ...IDENTITY, accounts: ['syn-num', 'syn-other'] }, WITH_JAR),
+    token: await encodeOk({ ...IDENTITY, accounts: ['syn-num', 'syn-other'] }, WITH_JAR),
     reason: 'account',
   },
   {
     label: 'the account values swapped',
-    token: encodeOk({ ...IDENTITY, accounts: ['syn-id', 'syn-num'] }, WITH_JAR),
+    token: await encodeOk({ ...IDENTITY, accounts: ['syn-id', 'syn-num'] }, WITH_JAR),
     reason: 'account',
   },
   {
@@ -261,24 +247,24 @@ describe('carry-bundle warm envelope', () => {
   it.each<[string, string, IWarmBundle]>([
     ['with', GOOD, WITH_JAR],
     ['without', GOOD_NO_JAR, WITHOUT_JAR],
-  ])('round-trips the bundle %s a jar', (_label, token, bundle): void => {
+  ])('round-trips the bundle %s a jar', async (_label, token, bundle): Promise<void> => {
     const hasCookies = bundle.cookies !== false;
-    const decoded = decode(token, { hasCookies });
+    const decoded = await decode(token, { hasCookies });
     const roundTrip = succeed(bundle);
     const isV1 = token.startsWith('v1.');
     expect(decoded).toEqual(roundTrip);
     expect(isV1).toBe(true);
   });
 
-  it('accepts a token of exactly the limit', (): void => {
-    const decoded = decode(GOOD, { maxChars: GOOD.length });
+  it('accepts a token of exactly the limit', async (): Promise<void> => {
+    const decoded = await decode(GOOD, { maxChars: GOOD.length });
     assertOk(decoded);
   });
 
-  it('binds the documented hash of the account fields, never the values', (): void => {
+  it('binds the documented hash of the account fields, never the values', async (): Promise<void> => {
     const body = bodyOf(GOOD);
     const envelope = JSON.parse(body) as { readonly a: string };
-    const decoded = decode(GOOD, { accounts: [' syn-num ', 'syn-id'] });
+    const decoded = await decode(GOOD, { accounts: [' syn-num ', 'syn-id'] });
     expect(envelope.a).toBe(ACCOUNT_TAG);
     expect(body).not.toContain(ACCOUNTS[0]);
     expect(body).not.toContain(ACCOUNTS[1]);
@@ -292,8 +278,8 @@ describe('carry-bundle warm envelope', () => {
     expect(hasJar).toBe(false);
   });
 
-  it.each(REJECTED)('refuses $label', (row): void => {
-    const decoded = decode(row.token, row.opts);
+  it.each(REJECTED)('refuses $label', async (row): Promise<void> => {
+    const decoded = await decode(row.token, row.opts);
     const reason = WARM_BUNDLE_REJECTIONS[row.reason];
     const refused = fail(ScraperErrorTypes.Generic, reason);
     expect(decoded).toEqual(refused);
@@ -302,10 +288,10 @@ describe('carry-bundle warm envelope', () => {
   it.each<[string, readonly string[]]>([
     ['a blank account value', ['syn-num', ' ']],
     ['no account value', []],
-  ])('binds no bundle to %s', (_label, accounts): void => {
+  ])('binds no bundle to %s', async (_label, accounts): Promise<void> => {
     const unbound = fail(ScraperErrorTypes.Generic, WARM_BUNDLE_REJECTIONS.unbound);
-    const encoded = encodeWarmBundle({ provider: PROVIDER, accounts }, WITH_JAR);
-    const decoded = decode(GOOD, { accounts });
+    const encoded = await encodeWarmBundle({ provider: PROVIDER, accounts }, WITH_JAR);
+    const decoded = await decode(GOOD, { accounts });
     expect(encoded).toEqual(unbound);
     expect(decoded).toEqual(unbound);
   });

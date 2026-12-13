@@ -22,17 +22,18 @@ import type {
   IFlowCapture,
   IRunFlowArgs,
   IWarmRunArgs,
-  WarmCarry,
+  WarmPublish,
+  WarmRestore,
 } from './TokenStrategyFromConfig.types.js';
 
 /** How one warm-start kind restores a stored token, resets, and publishes the next. */
 interface IWarmKindOps {
   /** Turn a stored token into the resumed flow's starting carry; false runs cold. */
-  readonly restore: (stored: string) => WarmCarry | false;
+  readonly restore: (stored: string) => WarmRestore;
   /** Clear what a stored token or a rejected resume left behind, before step 0. */
   readonly resetCold: () => true;
   /** The token a finished flow publishes for the next warm start. */
-  readonly publish: (capture: IFlowCapture) => string;
+  readonly publish: (capture: IFlowCapture) => WarmPublish;
 }
 
 /**
@@ -80,7 +81,7 @@ function jarOps(args: IWarmRunArgs, jar: ICookieJarWarmStart): IWarmKindOps {
      * @param stored - Stored token.
      * @returns An empty carry, or false when skipped.
      */
-    restore: (stored: string): WarmCarry | false => restoreJar({ ...args, jar, stored }),
+    restore: (stored: string): WarmRestore => restoreJar({ ...args, jar, stored }),
     /**
      * Empty the jar.
      * @returns True (ack contract).
@@ -90,7 +91,7 @@ function jarOps(args: IWarmRunArgs, jar: ICookieJarWarmStart): IWarmKindOps {
      * Encode the jar the login ended with.
      * @returns The jar token, or ''.
      */
-    publish: (): string => exportJar(args, jar),
+    publish: (): WarmPublish => exportJar(args, jar),
   };
 }
 
@@ -107,7 +108,7 @@ function bundleOps(args: IWarmRunArgs, bundle: ICarryBundleWarmStart): IWarmKind
      * @param stored - Stored token.
      * @returns The kept slots, or false when skipped.
      */
-    restore: (stored: string): WarmCarry | false => restoreBundle({ ...args, bundle, stored }),
+    restore: (stored: string): WarmRestore => restoreBundle({ ...args, bundle, stored }),
     /**
      * Empty the jar and drop the client cert.
      * @returns True (ack contract).
@@ -118,7 +119,7 @@ function bundleOps(args: IWarmRunArgs, bundle: ICarryBundleWarmStart): IWarmKind
      * @param capture - The flow's outputs.
      * @returns The bundle token, or ''.
      */
-    publish: (capture: IFlowCapture): string => exportBundle(args, bundle, capture),
+    publish: (capture: IFlowCapture): WarmPublish => exportBundle(args, bundle, capture),
   };
 }
 
@@ -132,14 +133,14 @@ function noCarryOps(): IWarmKindOps {
      * Seed no carry slot.
      * @returns An empty carry.
      */
-    restore: (): WarmCarry => ({}),
+    restore: (): WarmRestore => Promise.resolve({}),
     resetCold: keepAll,
     /**
      * Publish the flow's own token unchanged.
      * @param capture - The flow's outputs.
      * @returns The flow's long-term token.
      */
-    publish: (capture: IFlowCapture): string => capture.longTermToken,
+    publish: (capture: IFlowCapture): WarmPublish => Promise.resolve(capture.longTermToken),
   };
 }
 
@@ -149,11 +150,8 @@ function noCarryOps(): IWarmKindOps {
  * @param warm - Carry warm start.
  * @returns A restore function.
  */
-function carryRestore(
-  args: IWarmRunArgs,
-  warm: ICarryWarmStart,
-): (stored: string) => WarmCarry | false {
-  return (stored: string): WarmCarry | false => restoreRawCarry(args, warm, stored);
+function carryRestore(args: IWarmRunArgs, warm: ICarryWarmStart): (stored: string) => WarmRestore {
+  return (stored: string): WarmRestore => restoreRawCarry(args, warm, stored);
 }
 
 /**
@@ -165,8 +163,8 @@ function carryRestore(
 function carryPublish(
   args: IWarmRunArgs,
   warm: ICarryWarmStart,
-): (capture: IFlowCapture) => string {
-  return (capture: IFlowCapture): string => exportRawCarry(args, warm, capture.longTermToken);
+): (capture: IFlowCapture) => WarmPublish {
+  return (capture: IFlowCapture): WarmPublish => exportRawCarry(args, warm, capture.longTermToken);
 }
 
 /**
@@ -204,7 +202,7 @@ function warmOpsOf(args: IWarmRunArgs): IWarmKindOps {
  * @param args - Config, bus and creds.
  * @returns The starting carry, or false when the cold login should run.
  */
-function restoreWarmSeed(args: IWarmRunArgs): WarmCarry | false {
+async function restoreWarmSeed(args: IWarmRunArgs): WarmRestore {
   const stored = pickWarmSeed(args.config, args.creds);
   if (stored === false) return false;
   const ops = warmOpsOf(args);
@@ -229,7 +227,7 @@ function prepareColdStart(args: IRunFlowArgs): true {
  * @param capture - The flow's outputs: its own token and carry.
  * @returns The token the warm-start kind publishes.
  */
-function exportWarmToken(args: IWarmRunArgs, capture: IFlowCapture): string {
+function exportWarmToken(args: IWarmRunArgs, capture: IFlowCapture): WarmPublish {
   const ops = warmOpsOf(args);
   return ops.publish(capture);
 }

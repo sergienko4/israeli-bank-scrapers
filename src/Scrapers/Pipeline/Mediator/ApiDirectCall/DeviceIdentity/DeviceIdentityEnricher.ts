@@ -14,7 +14,9 @@ import createDeviceIdentityProvider from './DeviceIdentityProvider.js';
 import type { IDeviceIdentityProvider } from './DeviceIdentityTypes.js';
 
 /** The credential-enrichment seam the pipeline builder attaches. */
-type CredentialEnricher = (credentials: ScraperCredentials) => Procedure<ScraperCredentials>;
+type CredentialEnricher = (
+  credentials: ScraperCredentials,
+) => Promise<Procedure<ScraperCredentials>>;
 
 /**
  * Bind a built provider to the enricher signature.
@@ -36,7 +38,7 @@ function builtEnricher(
   warmStart?: IWarmStartConfig,
 ): CredentialEnricher {
   const provider = createDeviceIdentityProvider(config, warmStart);
-  if (!isOk(provider)) return () => provider;
+  if (!isOk(provider)) return () => Promise.resolve(provider);
   return enricherOf(provider.value);
 }
 

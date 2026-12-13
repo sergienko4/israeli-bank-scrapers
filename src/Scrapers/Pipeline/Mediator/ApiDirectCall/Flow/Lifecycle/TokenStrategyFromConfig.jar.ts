@@ -19,7 +19,7 @@ import {
   readCredsString,
   skipWarmRestore,
 } from './TokenStrategyFromConfig.shared.js';
-import type { IWarmRunArgs, WarmCarry } from './TokenStrategyFromConfig.types.js';
+import type { IWarmRunArgs, WarmPublish, WarmRestore } from './TokenStrategyFromConfig.types.js';
 
 /** A stored token about to be restored as a cookie jar. */
 interface IJarRestoreArgs extends IWarmRunArgs {
@@ -46,7 +46,7 @@ function jarExpectation(args: IJarRestoreArgs): JarExpectation {
  * @param args - Run, cookie-jar warm start and stored token.
  * @returns The cookies, or the rejection.
  */
-function openStoredJar(args: IJarRestoreArgs): Procedure<StoredJar> {
+function openStoredJar(args: IJarRestoreArgs): Promise<Procedure<StoredJar>> {
   const expected = jarExpectation(args);
   return decodeWarmJar(args.stored, expected);
 }
@@ -56,11 +56,11 @@ function openStoredJar(args: IJarRestoreArgs): Procedure<StoredJar> {
  * @param args - Run, cookie-jar warm start and stored token.
  * @returns An empty carry once imported, or false when skipped.
  */
-function restoreJar(args: IJarRestoreArgs): WarmCarry | false {
+async function restoreJar(args: IJarRestoreArgs): WarmRestore {
   const credsField = args.jar.credsField;
   const session = args.bus.cookies;
   if (session === undefined) return skipWarmRestore(credsField, WARM_JAR_REJECTIONS.session);
-  const cookies = openStoredJar(args);
+  const cookies = await openStoredJar(args);
   if (!isOk(cookies)) return skipWarmRestore(credsField, cookies.errorMessage);
   session.importAll(cookies.value);
   return {};
@@ -72,11 +72,11 @@ function restoreJar(args: IJarRestoreArgs): WarmCarry | false {
  * @param jar - Cookie-jar warm start.
  * @returns The token, or '' when it has no account or does not fit.
  */
-function exportJar(args: IWarmRunArgs, jar: ICookieJarWarmStart): string {
+async function exportJar(args: IWarmRunArgs, jar: ICookieJarWarmStart): WarmPublish {
   const cookies = args.bus.cookies?.exportAll() ?? [];
   const account = readCredsString(args.creds, jar.accountField);
   const tagKey = accountTagKeyOf(args.creds, jar.accountTagKey ?? '');
-  const token = encodeWarmJar({ provider: jar.provider, account, tagKey }, cookies);
+  const token = await encodeWarmJar({ provider: jar.provider, account, tagKey }, cookies);
   return publishWithin(jar, token);
 }
 

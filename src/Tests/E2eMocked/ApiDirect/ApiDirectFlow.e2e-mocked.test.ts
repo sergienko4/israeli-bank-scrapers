@@ -285,9 +285,9 @@ const ISRACARD_COLD_CASE: IApiDirectFlowCase = {
  * @param key - The stored device key.
  * @returns An encoded carry bundle.
  */
-function ringWarmToken(provider: string, key: string): string {
+async function ringWarmToken(provider: string, key: string): Promise<string> {
   const target = provider === 'amex' ? AMEX_RING_TARGET : ISRACARD_RING_TARGET;
-  const encoded = encodeWarmBundle(
+  const encoded = await encodeWarmBundle(
     {
       provider,
       accounts: [RING_MOCK_CREDS.id, RING_MOCK_CREDS.card6Digits],
@@ -303,12 +303,15 @@ function ringWarmToken(provider: string, key: string): string {
   return encoded.value;
 }
 
+const ISRACARD_WARM_TOKEN = await ringWarmToken('isracard', SYN_STORED_KEY);
+const AMEX_WARM_TOKEN = await ringWarmToken('amex', SYN_STORED_KEY);
+
 const ISRACARD_WARM_CASE: IApiDirectFlowCase = {
   ...ISRACARD_COLD_CASE,
   displayName: 'Isracard (warm)',
   mockCreds: {
     ...RING_MOCK_CREDS,
-    otpLongTermToken: ringWarmToken('isracard', SYN_STORED_KEY),
+    otpLongTermToken: ISRACARD_WARM_TOKEN,
   },
   // Key sign-in and session alone: the stored key replaces the password steps.
   minIdentityCalls: 2,
@@ -337,7 +340,7 @@ const AMEX_WARM_CASE: IApiDirectFlowCase = {
   installFetchMock: AMEX_COLD_CASE.installFetchMock,
   mockCreds: {
     ...RING_MOCK_CREDS,
-    otpLongTermToken: ringWarmToken('amex', SYN_STORED_KEY),
+    otpLongTermToken: AMEX_WARM_TOKEN,
   },
   expectedProvider: 'amex',
 };
@@ -486,7 +489,10 @@ function hasEnvelopeBinding(testCase: IApiDirectFlowCase): boolean {
  * @param testCase - Bank case naming the expected provider and accounts.
  * @returns The raw token, or the value unchanged when no binding is expected.
  */
-function persistedRaw(result: IAuthOutcomeSlice, testCase: IApiDirectFlowCase): string {
+async function persistedRaw(
+  result: IAuthOutcomeSlice,
+  testCase: IApiDirectFlowCase,
+): Promise<string> {
   const token = result.persistentOtpToken ?? '';
   if (!hasEnvelopeBinding(testCase)) return token;
   return decodeEnvelope(token, testCase);
@@ -498,13 +504,13 @@ function persistedRaw(result: IAuthOutcomeSlice, testCase: IApiDirectFlowCase): 
  * @param testCase - Bank case with a declared binding.
  * @returns The raw token, or '' when it does not open.
  */
-function decodeEnvelope(token: string, testCase: IApiDirectFlowCase): string {
+async function decodeEnvelope(token: string, testCase: IApiDirectFlowCase): Promise<string> {
   const provider = testCase.expectedProvider;
   const fields = testCase.expectedAccountFields;
   if (provider === undefined || fields === undefined) return token;
   const binding = bindingOf(testCase, provider, fields);
   if (testCase.expectedBundle === true) return decodeBundleKey(token, binding);
-  const decoded = decodeRawCarry(token, {
+  const decoded = await decodeRawCarry(token, {
     provider: binding.provider,
     accounts: binding.accounts,
     tagKey: binding.password,
@@ -548,8 +554,8 @@ function bindingOf(
  * @param binding - Expected provider, accounts and tag key.
  * @returns The inner device key, or '' when it does not open.
  */
-function decodeBundleKey(token: string, binding: IEnvelopeBinding): string {
-  const decoded = decodeWarmBundle(token, {
+async function decodeBundleKey(token: string, binding: IEnvelopeBinding): Promise<string> {
+  const decoded = await decodeWarmBundle(token, {
     provider: binding.provider,
     accounts: binding.accounts,
     tagKey: binding.password,
@@ -569,12 +575,15 @@ function decodeBundleKey(token: string, binding: IEnvelopeBinding): string {
  * @param testCase parameterized bank case providing the expectations.
  * @returns `true` once every encoded expectation has been verified.
  */
-function assertAuthOutcome(result: IAuthOutcomeSlice, testCase: IApiDirectFlowCase): boolean {
+async function assertAuthOutcome(
+  result: IAuthOutcomeSlice,
+  testCase: IApiDirectFlowCase,
+): Promise<boolean> {
   if (testCase.expectedOtpPrompts !== undefined) {
     expect(OTP_PROMPTS).toHaveLength(testCase.expectedOtpPrompts);
   }
   if (testCase.expectedPersistentToken !== undefined) {
-    const raw = persistedRaw(result, testCase);
+    const raw = await persistedRaw(result, testCase);
     expect(raw).toBe(testCase.expectedPersistentToken);
   }
   return true;
@@ -603,7 +612,7 @@ describe.each(CASES)('API-DIRECT mocked E2E — $displayName', testCase => {
           expect(accounts).toHaveLength(testCase.expectedAccounts);
           assertAccountShape(accounts[0], testCase);
           assertCallCounts(handle, testCase);
-          assertAuthOutcome(result, testCase);
+          await assertAuthOutcome(result, testCase);
         }
       } finally {
         handle.dispose();

@@ -26,7 +26,9 @@ interface IBuilderFields {
   readonly error: string;
   readonly apiDirectScrape: IApiDirectScrapeShape<unknown, unknown> | false;
   readonly apiDirectConfig: IApiDirectCallConfig | false;
-  readonly enrichCredentials?: (credentials: ScraperCredentials) => Procedure<ScraperCredentials>;
+  readonly enrichCredentials?: (
+    credentials: ScraperCredentials,
+  ) => Promise<Procedure<ScraperCredentials>>;
 }
 
 /**

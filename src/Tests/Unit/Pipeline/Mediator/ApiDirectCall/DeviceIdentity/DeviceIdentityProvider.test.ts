@@ -12,7 +12,10 @@ import type {
   ICookieJarWarmStart,
   IDeviceIdentityConfig,
 } from '../../../../../../Scrapers/Pipeline/Mediator/ApiDirectCall/ConfigContracts/index.js';
-import { deviceIdentityEnricherOf } from '../../../../../../Scrapers/Pipeline/Mediator/ApiDirectCall/DeviceIdentity/DeviceIdentityEnricher.js';
+import {
+  type CredentialEnricher,
+  deviceIdentityEnricherOf,
+} from '../../../../../../Scrapers/Pipeline/Mediator/ApiDirectCall/DeviceIdentity/DeviceIdentityEnricher.js';
 import createDeviceIdentityProvider from '../../../../../../Scrapers/Pipeline/Mediator/ApiDirectCall/DeviceIdentity/DeviceIdentityProvider.js';
 import type {
   IDeviceProfile,
@@ -105,41 +108,39 @@ function seedOf(result: Procedure<ScraperCredentials>): string {
  * @param warm - Warm-start config.
  * @returns The enricher.
  */
-function enricherOf(
-  warm: ICarryBundleWarmStart | ICookieJarWarmStart,
-): (creds: ScraperCredentials) => Procedure<ScraperCredentials> {
+function enricherOf(warm: ICarryBundleWarmStart | ICookieJarWarmStart): CredentialEnricher {
   const enricher = deviceIdentityEnricherOf(CONFIG, warm);
   if (!enricher.has) throw new ScraperError('device identity enricher missing');
   return enricher.value;
 }
 
 describe('device-identity provider edges', () => {
-  it('fails a scoped identity when the scope credential is missing', () => {
-    const result = enricherOf(WARM)({ userCode: '', password: 'pass-a' });
+  it('fails a scoped identity when the scope credential is missing', async () => {
+    const result = await enricherOf(WARM)({ userCode: '', password: 'pass-a' });
     expect(result).toMatchObject({
       success: false,
       errorMessage: 'device identity scope missing',
     });
   });
 
-  it('creates a fresh seed when the warm start is not a carry bundle', () => {
+  it('creates a fresh seed when the warm start is not a carry bundle', async () => {
     const enrich = enricherOf(JAR);
-    const result = enrich({ ...CREDS, otpLongTermToken: 'stored' });
+    const result = await enrich({ ...CREDS, otpLongTermToken: 'stored' });
     const signature = signatureOf(result);
     expect(signature).not.toBe('');
   });
 
-  it('creates a fresh seed when the warm start keeps no seed slot', () => {
+  it('creates a fresh seed when the warm start keeps no seed slot', async () => {
     const warm = { ...WARM, slots: ['other'] };
     const enrich = enricherOf(warm);
-    const result = enrich({ ...CREDS, otpLongTermToken: 'stored' });
+    const result = await enrich({ ...CREDS, otpLongTermToken: 'stored' });
     const signature = signatureOf(result);
     expect(signature).not.toBe('');
   });
 
-  it('reads the seed with the bank fallback when no password is supplied', () => {
+  it('reads the seed with the bank fallback when no password is supplied', async () => {
     const warm = { ...WARM, accountTagKey: 'syn-fallback' };
-    const encoded = encodeWarmBundle(
+    const encoded = await encodeWarmBundle(
       { provider: 'test', accounts: ['user-a'], tagKey: 'syn-fallback' },
       { carry: { deviceSeed: 'seed-a' }, cookies: false },
     );
@@ -149,16 +150,16 @@ describe('device-identity provider edges', () => {
       userCode: 'user-a',
       otpLongTermToken: encoded.value,
     } as unknown as ScraperCredentials;
-    const firstResult = enrich(creds);
-    const secondResult = enrich(creds);
+    const firstResult = await enrich(creds);
+    const secondResult = await enrich(creds);
     const first = signatureOf(firstResult);
     const second = signatureOf(secondResult);
     expect(first).not.toBe('');
     expect(second).toBe(first);
   });
 
-  it('reads an unkeyed seed when no password or fallback is configured', () => {
-    const encoded = encodeWarmBundle(
+  it('reads an unkeyed seed when no password or fallback is configured', async () => {
+    const encoded = await encodeWarmBundle(
       { provider: 'test', accounts: ['user-a'] },
       { carry: { deviceSeed: 'seed-a' }, cookies: false },
     );
@@ -168,8 +169,8 @@ describe('device-identity provider edges', () => {
       userCode: 'user-a',
       otpLongTermToken: encoded.value,
     } as unknown as ScraperCredentials;
-    const firstResult = enrich(creds);
-    const secondResult = enrich(creds);
+    const firstResult = await enrich(creds);
+    const secondResult = await enrich(creds);
     const first = signatureOf(firstResult);
     const second = signatureOf(secondResult);
     const seed = seedOf(firstResult);
@@ -178,26 +179,26 @@ describe('device-identity provider edges', () => {
     expect(second).toBe(first);
   });
 
-  it('creates a fresh seed when the token is unusable', () => {
+  it('creates a fresh seed when the token is unusable', async () => {
     const enrich = enricherOf(WARM);
-    const result = enrich({ ...CREDS, otpLongTermToken: 'not-a-token' });
+    const result = await enrich({ ...CREDS, otpLongTermToken: 'not-a-token' });
     const signature = signatureOf(result);
     expect(signature).not.toBe('');
   });
 
-  it('rejects an invalid caller override', () => {
+  it('rejects an invalid caller override', async () => {
     const enrich = enricherOf(WARM);
-    const result = enrich({ ...CREDS, deviceSignature: 'not-json' });
+    const result = await enrich({ ...CREDS, deviceSignature: 'not-json' });
     expect(result).toMatchObject({
       success: false,
       errorMessage: 'device signature invalid',
     });
   });
 
-  it('keeps a valid caller override unchanged', () => {
+  it('keeps a valid caller override unchanged', async () => {
     const supplied = '{"deviceSignature":{"system":{"androidId":"x"}}}';
     const enrich = enricherOf(WARM);
-    const result = enrich({ ...CREDS, deviceSignature: supplied });
+    const result = await enrich({ ...CREDS, deviceSignature: supplied });
     const signature = signatureOf(result);
     expect(signature).toBe(supplied);
   });
@@ -207,7 +208,7 @@ describe('device-identity provider edges', () => {
     expect(enricher.has).toBe(false);
   });
 
-  it('reports an unknown format at build time and on every enrich', () => {
+  it('reports an unknown format at build time and on every enrich', async () => {
     const unknown = { ...CONFIG, format: 'unknown' };
     const built = createDeviceIdentityProvider(unknown, WARM, { formats: {} });
     expect(built).toMatchObject({
@@ -216,14 +217,14 @@ describe('device-identity provider edges', () => {
     });
     const enricher = deviceIdentityEnricherOf(unknown, WARM);
     if (!enricher.has) throw new ScraperError('device identity enricher missing');
-    const result = enricher.value(CREDS);
+    const result = await enricher.value(CREDS);
     expect(result).toMatchObject({
       success: false,
       errorMessage: 'device identity format unknown',
     });
   });
 
-  it('generates from the injected host profile', () => {
+  it('generates from the injected host profile', async () => {
     const built = createDeviceIdentityProvider(CONFIG, WARM, {
       /**
        * Return the synthetic profile.
@@ -232,7 +233,7 @@ describe('device-identity provider edges', () => {
       readProfile: () => PROFILE,
     });
     if (!built.success) throw new ScraperError(built.errorMessage);
-    const result = built.value.ensure(CREDS);
+    const result = await built.value.ensure(CREDS);
     const signature = signatureOf(result);
     const parsed = JSON.parse(signature) as {
       deviceSignature?: {
@@ -246,7 +247,7 @@ describe('device-identity provider edges', () => {
     expect(parsed.deviceSignature?.wifi?.ipAddress).toBe('192.0.2.10');
   });
 
-  it('propagates a format generation failure', () => {
+  it('propagates a format generation failure', async () => {
     const failing: IDeviceSignatureFormat = {
       key: 'risk-minder-mfp',
       /**
@@ -264,7 +265,7 @@ describe('device-identity provider edges', () => {
       formats: { 'risk-minder-mfp': failing },
     });
     if (!built.success) throw new ScraperError(built.errorMessage);
-    const result = built.value.ensure(CREDS);
+    const result = await built.value.ensure(CREDS);
     expect(result).toMatchObject({ success: false, errorMessage: 'generate failed' });
   });
 });
