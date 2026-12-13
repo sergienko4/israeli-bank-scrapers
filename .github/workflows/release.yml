@@ -290,12 +290,16 @@ jobs:
       # version is not installable for minutes after it is accepted. Read it
       # back as a consumer would. This is the step that decides the release.
       - name: Verify the release is installable
+        # A `force_publish` run that cuts no release gets no version from
+        # release-please, while `npm publish` shipped the checked-out
+        # `package.json`'s; check that one rather than fail on a blank.
         env:
           VERSION: ${{ needs.release-please.outputs.version }}
         run: |
           set -euo pipefail
           echo "npm publish outcome: ${PUBLISH_OUTCOME:-unknown}"
           PKG_NAME=$(node -p "require('./package.json').name")
+          VERSION="${VERSION:-$(node -p "require('./package.json').version")}"
           bash .github/scripts/ci/verify-npm-publish.sh "$PKG_NAME" "$VERSION"
 
   # A release-please release that never reaches npm is the worst outcome

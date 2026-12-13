@@ -210,8 +210,9 @@ pipeline manually rather than hand-publishing:
 **Actions → Main Pipeline → Run workflow → branch `main` → `force_publish: true`.**
 
 The input is passed straight through to `release.yml`, which then publishes
-without requiring a fresh release. It is honoured on `main` only: dispatched
-on any other branch, the `Release Please` job fails with the reason instead.
+without requiring a fresh release, and checks npm for the version in `main`'s
+`package.json`. It is honoured on `main` only: dispatched on any other branch,
+the `Release Please` job fails with the reason instead.
 
 ## Rollback
 

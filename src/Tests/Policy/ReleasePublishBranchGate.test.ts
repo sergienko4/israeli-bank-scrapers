@@ -36,9 +36,15 @@
  *          deployment-branch rules bind them
  *   RPB-7  the upgrade notes come from the release's tag, whatever ref the
  *          run started on
+ *   RPB-8  `publish` checks the registry for the version it shipped: the one
+ *          release-please reports, else, on a `force_publish` run that cut no
+ *          release, the checked-out `package.json`'s; the check runs, and a
+ *          failed one fails the run
  */
 
 import { spawnSync } from 'node:child_process';
+import { readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { parse } from 'yaml';
 
@@ -46,6 +52,7 @@ import type { IGhaContext, IGhaStatus, INeed, IStepState } from '../Helpers/GhaE
 import { evaluateIf, evaluateValue, jobStatus } from '../Helpers/GhaExpression.js';
 import { canRunPosixBash } from '../Helpers/HostCapabilities.js';
 import { readRepoFile } from '../Helpers/RepoFiles.js';
+import { createTempRepo, writeTempFile } from '../Helpers/TempRepoTree.js';
 import type { ICacheStep } from '../Helpers/WorkflowCacheSteps.js';
 import { cacheRestores, expandSteps, isSetupNode } from '../Helpers/WorkflowCacheSteps.js';
 
@@ -64,6 +71,17 @@ const RELEASE_ACTION = 'googleapis/release-please-action@';
 const CHECKOUT_ACTION = 'actions/checkout@';
 /** The step in `release-complete` that fails unless `publish` succeeded. */
 const PUBLISH_RESULT_VAR = 'PUBLISH_RESULT';
+/** The registry check `publish` runs, from the checkout's root. */
+const VERIFIER = '.github/scripts/ci/verify-npm-publish.sh';
+/** Where the stand-in registry check records the version it was asked for. */
+const CHECKED_FILE = 'checked-version';
+/** A stand-in registry check that records the version it was asked for. */
+const RECORD_VERSION = `printf %s "$2" > ${CHECKED_FILE}\n`;
+/** The version the scratch checkout's `package.json` declares. */
+const PACKAGE_VERSION = '9.9.10';
+
+/** Scratch checkouts this suite made; removed after each test. */
+const TREES: string[] = [];
 
 /** Each job that ships, and the environment whose branch rules bind it. */
 const SHIPPING_JOBS = [
@@ -104,6 +122,12 @@ interface IVerdict {
   readonly isRefused: boolean;
   readonly isCreated: boolean;
   readonly isPublished: boolean;
+}
+
+/** How `publish`'s registry-check step ended, and the version it checked. */
+interface IRegistryCheck {
+  readonly status: number;
+  readonly version: string;
 }
 
 /** One way a release run can start. */
@@ -296,11 +320,12 @@ function verdictOf(scenario: IScenario): IVerdict {
  *
  * @param step - The step.
  * @param env - Its `env:`, evaluated.
+ * @param cwd - The checkout it runs in; the repository when omitted.
  * @returns The exit status.
  */
-function runStep(step: IStep, env: Readonly<Record<string, string>>): number {
+function runStep(step: IStep, env: Readonly<Record<string, string>>, cwd?: string): number {
   const script = step.run ?? 'exit 99';
-  const options = { env: { ...process.env, ...env }, encoding: 'utf8' } as const;
+  const options = { cwd, env: { ...process.env, ...env }, encoding: 'utf8' } as const;
   const result = spawnSync('bash', ['-e', '-c', script], options);
   return result.status ?? -1;
 }
@@ -403,6 +428,64 @@ function branchReleaseContext(): IGhaContext {
   return { needs, status: jobStatus(needs, false), github: { ref: BRANCH } };
 }
 
+/**
+ * Whether a step is `publish`'s registry check.
+ *
+ * @param step - The step.
+ * @returns True when its script runs the verifier.
+ */
+function isRegistryCheck(step: IStep): boolean {
+  return (step.run ?? '').includes(VERIFIER);
+}
+
+/**
+ * What `publish` reads on `main` once release-please reports a version.
+ *
+ * @param version - The version it reports; empty when it cut no release.
+ * @returns The job-level context.
+ */
+function publishContext(version: string): IGhaContext {
+  const outputs = { release_created: 'true', version };
+  const needs = { 'release-please': { result: 'success', outputs } };
+  return { needs, status: jobStatus(needs, false), github: { ref: MAIN } };
+}
+
+/**
+ * A scratch checkout of a package at {@link PACKAGE_VERSION} whose registry
+ * check only records the version it was asked for.
+ *
+ * @returns The checkout's root.
+ */
+function scratchCheckout(): string {
+  const root = createTempRepo();
+  TREES.push(root);
+  const manifest = JSON.stringify({ name: '@scope/package', version: PACKAGE_VERSION });
+  writeTempFile(root, 'package.json', manifest);
+  writeTempFile(root, VERIFIER, RECORD_VERSION);
+  writeTempFile(root, CHECKED_FILE, '');
+  return root;
+}
+
+/**
+ * Run `publish`'s registry-check step in a scratch checkout.
+ *
+ * @param step - The step.
+ * @param context - What `publish` reads.
+ * @returns How the step ended and the version it checked.
+ */
+function registryCheck(step: IStep, context: IGhaContext): IRegistryCheck {
+  const root = scratchCheckout();
+  const env = envOf(step, context);
+  const status = runStep(step, env, root);
+  const checkedPath = join(root, CHECKED_FILE);
+  const version = readFileSync(checkedPath, 'utf8');
+  return { status, version };
+}
+
+afterEach(() => {
+  for (const root of TREES.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
 describe('ReleasePublishBranchGate', () => {
   it.each(SCENARIOS)('[RPB-1] $label', scenario => {
     const verdict = verdictOf(scenario);
@@ -439,6 +522,7 @@ describe('ReleasePublishBranchGate', () => {
     const isJobRun = runsUnder(job, context);
     const isCheckRun = runsUnder(check, { ...context, status: RUNNING });
     expect([hasCheck, isJobRun, isCheckRun]).toEqual([true, true, true]);
+    expect([job['continue-on-error'], check['continue-on-error']]).toEqual([undefined, undefined]);
     if (canRunPosixBash(process.platform)) {
       const env = envOf(check, context);
       const status = runStep(check, env);
@@ -478,5 +562,23 @@ describe('ReleasePublishBranchGate', () => {
     const refs = checkouts.map(step => refOf(step, context));
     const isRun = runsUnder(job, context);
     expect({ isRun, refs }).toEqual({ isRun: true, refs: [RELEASE_TAG] });
+  });
+
+  it.each([
+    ['NoVersion', PACKAGE_VERSION, ''],
+    ['ItsVersion', '9.9.9', '9.9.9'],
+  ])('[RPB-8] RegistryCheck_WhenReleasePleaseReports_%s_ShouldCheck_%s', (_, version, reported) => {
+    const job = jobOf(RELEASE_FILE, 'publish');
+    const step = job.steps?.find(isRegistryCheck) ?? {};
+    const context = publishContext(reported);
+    const isJobRun = runsUnder(job, context);
+    const isCheckRun = runsUnder(step, { ...context, status: RUNNING });
+    expect(step.run).toContain(VERIFIER);
+    expect([isJobRun, isCheckRun]).toEqual([true, true]);
+    expect([job['continue-on-error'], step['continue-on-error']]).toEqual([undefined, undefined]);
+    if (canRunPosixBash(process.platform)) {
+      const check = registryCheck(step, context);
+      expect(check).toEqual({ status: 0, version });
+    }
   });
 });
