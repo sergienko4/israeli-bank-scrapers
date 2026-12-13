@@ -19,9 +19,10 @@
 | HTML response text                  | text nodes + `value` attributes scrubbed       | Captured response structure remains useful for debugging           |
 | Anything unrecognized               | `[REDACTED]` (default-deny)                    | Fail closed when in doubt                                          |
 
-Length tags (`<name:N>`, `<merchant:N>`, and `<msg:N>` for bank error text) stop
-counting at 1000 graphemes. A longer value reads `<name:1000+>`: counting stops
-there, however long the value is.
+Length tags (`<name:N>`, `<merchant:N>`, and `<msg:N>` for bank error text) all
+come from one helper, `lengthTag` (`Types/PiiRedactor/CommonHelpers.ts`), which
+stops counting at 1000 graphemes. A longer value reads `<name:1000+>`: counting
+stops there, however long the value is.
 
 ## The censor function
 

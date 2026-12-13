@@ -27,9 +27,10 @@ Before a bank's credential enricher or the first request, the public boundary
 validates the options and credentials. Invalid `startDate`,
 `futureMonthsToScrape`, `persistentAuthState` or credentials return a `GENERIC`
 failure naming only the field: every supplied credential field must be a
-string (`otpCodeRetriever` a function; a `null` or `undefined` field counts as
-absent), ordinary credential fields are 1–256 characters, `deviceSignature` is
-at most 8,192, and `otpLongTermToken` is at most 16,384.
+string, except `otpCodeRetriever` (`OTP_CREDS_FIELD`, the field an OTP step's
+`preHook` awaits), which must be a function. A `null` or `undefined` field
+counts as absent. Ordinary credential fields are 1–256 characters,
+`deviceSignature` is at most 8,192, and `otpLongTermToken` is at most 16,384.
 `persistentAuthState` is bounded by the codec's `MAX_ENCODED_CHARS` envelope
 (32 KiB). Each bank also declares its required credential fields; the shared
 `checkCredentialRules` helper applies the same rules at the boundary and in the
