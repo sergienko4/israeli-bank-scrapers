@@ -10,8 +10,11 @@ name: Dev-tooling watch
 # node_modules — package.json and the lockfile stay as they are — and runs
 # the static gates that PR must pass. That is code no one here has reviewed,
 # so the job holds `contents: read` only, keeps no credential and gets no
-# token. It writes the report to the job summary and uploads it with a JSON
-# verdict.
+# token, and the probe runs in a throwaway container
+# (`scripts/dev-tooling/probe-in-container.sh`): on the tracked files alone,
+# as a non-root user with no capabilities, able to write only its output
+# directory. It writes the report to the job summary and uploads it with a
+# JSON verdict.
 #
 # Job `report` holds `issues: write` and runs nothing it downloads: no
 # checkout, no npm. It reads only the verdict, checks it, and keeps one open
@@ -54,9 +57,9 @@ jobs:
     name: Probe the newest lint tooling
     runs-on: ubuntu-latest
     # The probe's 30-minute budget (PROBE_BUDGET_MS in
-    # scripts/dev-tooling/watch.mjs) plus 15 minutes for checkout, setup-node
-    # and `npm ci`. The budget starts with the probe, so only a setup longer
-    # than that ends the job before the verdict is written.
+    # scripts/dev-tooling/watch.mjs) plus 15 minutes for checkout, the image
+    # pull and `npm ci`. The budget starts with the probe, so only a setup
+    # longer than that ends the job before the verdict is written.
     timeout-minutes: 45
     permissions:
       contents: read # checkout
@@ -64,22 +67,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # No npm cache: the probe downloads releases the lockfile does not
-      # pin, and a cache saved here would be restored by every other job.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
-        with:
-          node-version-file: .nvmrc
-      - name: Install without lifecycle scripts
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      # Exits 2 when it cannot read its inputs (the registry is down, the
-      # group is gone); the job fails and the issue keeps its last report.
+      # npm runs only in the container, which keeps no npm cache: the probe
+      # downloads releases the lockfile does not pin, and a cache saved here
+      # would be restored by every other job.
+      # Fails when the probe cannot read its inputs (a registry is down, the
+      # group is gone) or leaves anything but its report and verdict; the job
+      # fails and the issue keeps its last report.
       - name: Probe the newest lint tooling
         run: |
-          mkdir -p "$RUNNER_TEMP/dev-tooling-watch"
-          node scripts/dev-tooling-watch.mjs \
-            --out "$RUNNER_TEMP/dev-tooling-watch/report.md" \
-            --verdict "$RUNNER_TEMP/dev-tooling-watch/verdict.json"
-          cat "$RUNNER_TEMP/dev-tooling-watch/report.md" >> "$GITHUB_STEP_SUMMARY"
+          out="$RUNNER_TEMP/dev-tooling-watch"
+          bash scripts/dev-tooling/probe-in-container.sh "$out"
+          cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dev-tooling-watch

@@ -224,13 +224,13 @@ passes it and the local composites it calls.
 ## The lint tooling is probed daily
 
 `.github/workflows/dev-tooling-watch.yml` is not a gate either. Every day at
-03:17 UTC it installs the newest same-major release of each `lint-tooling`
-package and runs the static gates on them, so a rule that breaks the next
-lint-tooling update normally shows up before that update opens. The report is
-on the run's summary. One issue labelled `dev-tooling-watch` follows the last
-verdict written: open, with a link to that run, after `fail` or `error`, and
-closed after `pass` or `no-candidate`. See
-[Dependency updates](dependency-updates.md#the-dev-tooling-watch).
+03:17 UTC it installs, in a container, the newest same-major release of each
+`lint-tooling` package and runs the static gates on them, so a rule that
+breaks the next lint-tooling update normally shows up before that update
+opens. The report is on the run's summary. One issue labelled
+`dev-tooling-watch` follows the last verdict written: open, with a link to
+that run, after `fail` or `error`, and closed after `pass` or `no-candidate`.
+See [Dependency updates](dependency-updates.md#the-dev-tooling-watch).
 
 ## Static checks
 

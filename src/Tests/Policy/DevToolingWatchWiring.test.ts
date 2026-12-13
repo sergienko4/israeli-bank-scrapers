@@ -2,11 +2,12 @@
  * Daily dev-tooling watch wiring (`dev-tooling-watch.yml`).
  *
  * <p>The probe runs lint-tooling releases no one here has reviewed, so it
- * holds `contents: read` only, keeps no credential and gets no token. The
- * job that holds `issues: write` runs nothing it downloads: no checkout, no
- * npm. It reads only the verdict, checks it, and writes the issue body itself
- * from it and the run's URL. It touches one issue: open, titled
- * `Dev-tooling watch`, labelled `dev-tooling-watch`, and opened by the
+ * holds `contents: read` only, keeps no credential and gets no token, and it
+ * runs them in a container whose isolation `DevToolingProbeContainer.test.ts`
+ * pins. The job that holds `issues: write` runs nothing it downloads: no
+ * checkout, no npm. It reads only the verdict, checks it, and writes the
+ * issue body itself from it and the run's URL. It touches one issue: open,
+ * titled `Dev-tooling watch`, labelled `dev-tooling-watch`, and opened by the
  * workflow itself. It opens or edits it on `fail` or `error` and closes it on
  * `pass` or `no-candidate`. A manual run is a dry run unless `dry_run` is
  * cleared. What the probe installs, which gates it runs and the time each
@@ -18,9 +19,9 @@
  *   DWW-3  the root grants nothing; the probe reads contents, the report job
  *          writes issues, and nothing else
  *   DWW-4  one concurrency group, never cancelled
- *   DWW-5  the probe checks out without credentials, keeps no npm cache,
- *          installs without lifecycle scripts, runs an entry that exists, and
- *          uploads the files it writes
+ *   DWW-5  the probe checks out without credentials, runs the container
+ *          launcher, which git tracks with the image it builds, and uploads
+ *          the files the probe writes
  *   DWW-6  no probe step gets a token or a secret
  *   DWW-7  the report job needs the probe, skips a dry run, runs nothing it
  *          downloads, reads only the verdict, and writes every body itself
@@ -35,7 +36,8 @@
  *          artifact that carries hostile text, the issue step writes only
  *          the body it builds, to the issue the workflow opened, and calls no
  *          `gh` at all on an unknown verdict
- *   DWW-12 a change to the watch's files alone sets `ci_scripts`, which runs
+ *   DWW-12 a change to the watch's files alone (its entry, its modules, the
+ *          container launcher and the image) sets `ci_scripts`, which runs
  *          the unit tests that pin the watch
  */
 
@@ -53,6 +55,8 @@ import { createTempRepo, writeTempFile } from '../Helpers/TempRepoTree.js';
 const WORKFLOW_FILE = '.github/workflows/dev-tooling-watch.yml';
 const ENTRY = 'scripts/dev-tooling-watch.mjs';
 const WATCH_DIR = 'scripts/dev-tooling/';
+const LAUNCHER = 'scripts/dev-tooling/probe-in-container.sh';
+const IMAGE_FILE = 'docker/Dockerfile.dev-tooling-probe';
 const DETECTOR_FILE = '.github/scripts/ci/detect-changes.sh';
 const PR_WORKFLOW_FILE = '.github/workflows/pr.yml';
 const RUNS_ON_CI_SCRIPTS = "needs.changes.outputs.ci_scripts == 'true'";
@@ -60,7 +64,6 @@ const RUNS_ON_CI_SCRIPTS = "needs.changes.outputs.ci_scripts == 'true'";
 const CI_SCRIPTS_LINE = /^if has '([^']+)'; then ci_scripts=true; fi\r?$/mu;
 const LABEL = 'dev-tooling-watch';
 const ARTIFACT = 'dev-tooling-watch';
-const OUT_DIR = '"$RUNNER_TEMP/dev-tooling-watch';
 const PROBE_STEP = 'Probe the newest lint tooling';
 const ISSUE_STEP = 'Update the watch issue';
 const EXPRESSION_OPEN = '$' + '{{';
@@ -69,17 +72,19 @@ const WATCH_HOUR = 3;
 /** Off the hour: GitHub delays or drops top-of-the-hour scheduled runs most. */
 const WATCH_MINUTE = 17;
 const MINUTE_MS = 60_000;
-/** Checkout, setup-node, `npm ci` and the upload, around the probe's budget. */
+/** Checkout, the image pull, `npm ci` and the upload, around the probe's budget. */
 const SETUP_MINUTES = 10;
 
 /** The probe's steps, by the action each uses or else by name. */
-const PROBE_STEPS = [
-  'actions/checkout',
-  'actions/setup-node',
-  'Install without lifecycle scripts',
-  PROBE_STEP,
-  'actions/upload-artifact',
-];
+const PROBE_STEPS = ['actions/checkout', PROBE_STEP, 'actions/upload-artifact'];
+
+/** The probe step's script: the launcher, then its report to the job summary. */
+const PROBE_SCRIPT = [
+  'out="$RUNNER_TEMP/dev-tooling-watch"',
+  `bash ${LAUNCHER} "$out"`,
+  'cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"',
+  '',
+].join('\n');
 
 /** The report job's steps. */
 const REPORT_STEPS = ['actions/download-artifact', ISSUE_STEP];
@@ -411,12 +416,13 @@ function ciScriptsPattern(): string {
 }
 
 /**
- * The watch's tracked files: its entry and every module beside it.
+ * The watch's tracked files: its entry, its image and every module beside it.
  *
  * @returns Repo-relative paths.
  */
 function watchFiles(): readonly string[] {
-  return trackedFiles().filter(path => path === ENTRY || path.startsWith(WATCH_DIR));
+  const roots = new Set([ENTRY, IMAGE_FILE]);
+  return trackedFiles().filter(path => roots.has(path) || path.startsWith(WATCH_DIR));
 }
 
 /**
@@ -474,18 +480,15 @@ describe('DevToolingWatchWiring', () => {
     expect(WORKFLOW.concurrency).toEqual(expected);
   });
 
-  it('[DWW-5] probes from a clean install and uploads what the probe writes', () => {
+  it('[DWW-5] probes in the container and uploads what the probe writes', () => {
     const steps = PROBE.steps.map(stepId);
     expect(steps).toEqual(PROBE_STEPS);
-    const [checkout, setupNode, install, probe, upload] = PROBE.steps;
+    const [checkout, probe, upload] = PROBE.steps;
     expect(checkout.with).toEqual({ 'persist-credentials': false });
-    expect(setupNode.with).toEqual({ 'node-version-file': '.nvmrc' });
-    expect(install.run).toBe('npm ci --ignore-scripts --no-audit --no-fund');
-    const script = scriptOf(probe);
-    const command = `node ${ENTRY} --out ${OUT_DIR}/report.md" --verdict ${OUT_DIR}/verdict.json"`;
-    expect(script).toContain(command);
+    expect(probe.run).toBe(PROBE_SCRIPT);
     const tracked = trackedFiles();
-    expect(tracked).toContain(ENTRY);
+    const untracked = [ENTRY, LAUNCHER, IMAGE_FILE].filter(path => !tracked.includes(path));
+    expect(untracked).toEqual([]);
     expect(upload.with).toMatchObject({ name: ARTIFACT, 'if-no-files-found': 'error' });
     expect(upload.with?.path).toBe(`${EXPRESSION_OPEN} runner.temp }}/dev-tooling-watch/`);
   });
@@ -561,8 +564,9 @@ describe('DevToolingWatchWiring', () => {
 
   it('[DWW-12] a change to the watch alone runs the unit tests that pin it', () => {
     const files = watchFiles();
-    expect(files).toContain(ENTRY);
-    expect(files).toContain(`${WATCH_DIR}watch.mjs`);
+    const expected = [ENTRY, `${WATCH_DIR}watch.mjs`, LAUNCHER, IMAGE_FILE];
+    const unwatched = expected.filter(path => !files.includes(path));
+    expect(unwatched).toEqual([]);
     const condition = unitTestsCondition();
     expect(condition).toContain(RUNS_ON_CI_SCRIPTS);
     const pattern = ciScriptsPattern();
