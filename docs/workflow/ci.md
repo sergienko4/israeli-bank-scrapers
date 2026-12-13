@@ -216,8 +216,11 @@ passes it and the local composites it calls.
 - **Authenticated decrypt.** `decrypt-token-cache.sh` takes a file only when
   gpg decrypts it under `TOKEN_CACHE_KEY` and its integrity check passes. A
   zero exit alone is not enough: gpg also "decrypts" a message that was never
-  encrypted. The plaintext is capped at 64 KiB. A rejected file fails the leg
-  and is not saved again; a bank with no file starts cold.
+  encrypted. The three banks share the key, so the file must also carry its
+  own bank's name, which `encrypt-token-cache.sh` seals inside the encrypted
+  packet: one bank's token cannot reach another bank's leg. The plaintext is
+  capped at 64 KiB. A rejected file fails the leg and is not saved again; a
+  bank with no file starts cold.
 - **Rotating `TOKEN_CACHE_KEY`.** Entries saved under the old key no longer
   decrypt, so delete them when rotating it: `gh cache list --key tokens-`
   lists them and `gh cache delete <id>` removes one.

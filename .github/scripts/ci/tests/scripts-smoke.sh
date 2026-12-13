@@ -115,6 +115,25 @@ else
   if [ -f "$ROUNDTRIP_PLAIN" ]; then forged_left=1; else forged_left=0; fi
   assert_eq "unencrypted payload leaves no plaintext" "0" "$forged_left"
 
+  # Another bank's genuine payload. Every bank shares the key, so the same
+  # bytes decrypt for the bank that made them; only the sealed name differs.
+  OTHER_HANDOFF="/tmp/tokens-handoff/otherbank-token.cache.gpg"
+  echo "other-bank-jwt" > /tmp/otherbank-token.cache
+  bash "$SCRIPT_DIR/encrypt-token-cache.sh" "OtherBank" >/dev/null
+  mv /tmp/tokens-encrypted/otherbank-token.cache.gpg "$OTHER_HANDOFF"
+  cp "$OTHER_HANDOFF" "$ROUNDTRIP_HANDOFF"
+  bash "$SCRIPT_DIR/decrypt-token-cache.sh" "OtherBank" >/dev/null 2>&1
+  OTHER_BODY=$(cat /tmp/otherbank-token.cache 2>/dev/null)
+  assert_eq "a payload decrypts for the bank that made it" "other-bank-jwt" "$OTHER_BODY"
+  if bash "$SCRIPT_DIR/decrypt-token-cache.sh" "RoundtripBank" >/dev/null 2>&1; then
+    cross_bank_ok=0
+  else
+    cross_bank_ok=1
+  fi
+  assert_eq "another bank's payload exits non-zero" "1" "$cross_bank_ok"
+  if [ -f "$ROUNDTRIP_PLAIN" ]; then cross_bank_left=1; else cross_bank_left=0; fi
+  assert_eq "another bank's payload leaves no plaintext" "0" "$cross_bank_left"
+
   # A real payload whose plaintext is over the 64 KiB cap is refused: the
   # cap is what stops a compressed packet from filling the disk.
   head -c 70000 /dev/zero | tr '\0' 'a' > "$ROUNDTRIP_PLAIN"
@@ -139,6 +158,7 @@ else
 
   # Cleanup
   rm -f "$ROUNDTRIP_ENC" "$ROUNDTRIP_HANDOFF" /tmp/roundtrip-forged
+  rm -f "$OTHER_HANDOFF" /tmp/otherbank-token.cache
   rmdir /tmp/tokens-handoff 2>/dev/null || true
   rm -f /tmp/roundtripbank-token.cache
   rm -f /tmp/nokeybank-token.cache

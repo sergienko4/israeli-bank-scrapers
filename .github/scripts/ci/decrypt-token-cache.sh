@@ -14,6 +14,9 @@
 #
 # Any job that runs on `main` can save a cache entry, so the payload is
 # untrusted until gpg has decrypted it under the key and verified it.
+# Every bank shares the key, so a verified payload could still be another
+# bank's: encrypt-token-cache.sh seals the bank's file name inside the
+# encrypted, integrity-checked packet, and only this bank's name is taken.
 #
 # Usage:
 #   CACHE_KEY=<32-byte hex> bash .github/scripts/ci/decrypt-token-cache.sh <Bank>
@@ -31,8 +34,9 @@
 #
 # Exit codes:
 #   0  success or graceful skip (no cache, no key, etc.)
-#   1  decryption failed (bad key, tampered or forged ciphertext) —
-#      surface so operators rotate TOKEN_CACHE_KEY or invalidate the cache.
+#   1  decryption failed (bad key; tampered, forged or another bank's
+#      ciphertext) — surface so operators rotate TOKEN_CACHE_KEY or
+#      invalidate the cache.
 
 set -euo pipefail
 
@@ -40,6 +44,8 @@ BANK_TITLE="${1:?usage: decrypt-token-cache.sh <Bank>}"
 BANK_LOWER=$(printf '%s' "$BANK_TITLE" | tr '[:upper:]' '[:lower:]')
 ENC_FILE="/tmp/tokens-handoff/${BANK_LOWER}-token.cache.gpg"
 PLAIN_FILE="/tmp/${BANK_LOWER}-token.cache"
+# The file name encrypt-token-cache.sh seals into this bank's payloads.
+SEALED_NAME="${BANK_LOWER}-token.cache"
 # A token is a few KB. The cap stops a compressed packet from inflating
 # into a plaintext that fills the disk.
 MAX_PLAIN_BYTES=65536
@@ -59,19 +65,22 @@ fi
 # A zero exit is not enough: gpg also "decrypts" a message that was never
 # encrypted (a bare or compressed literal packet) and writes its content.
 # Only ciphertext that decrypted under the key and passed its integrity
-# check reports both DECRYPTION_OKAY and GOODMDC.
+# check reports both DECRYPTION_OKAY and GOODMDC. Its PLAINTEXT line names
+# the sealed file, which must be this bank's.
 decrypt_authenticated() {
-  local status
+  local status name
   status=$(gpg --batch --quiet --yes --pinentry-mode loopback \
     --passphrase-fd 3 --status-fd 1 --max-output "$MAX_PLAIN_BYTES" \
     --output "$PLAIN_FILE" \
     --decrypt "$ENC_FILE" 3<<<"$CACHE_KEY") || return 1
+  name=$(sed -n 's/^\[GNUPG:\] PLAINTEXT [^ ]* [^ ]* //p' <<<"$status")
   grep -q '^\[GNUPG:\] DECRYPTION_OKAY' <<<"$status" &&
-    grep -q '^\[GNUPG:\] GOODMDC' <<<"$status"
+    grep -q '^\[GNUPG:\] GOODMDC' <<<"$status" &&
+    [ "$name" = "$SEALED_NAME" ]
 }
 
 if ! decrypt_authenticated; then
-  echo "::error title=TokenCache::decrypt failed for ${BANK_TITLE} — TOKEN_CACHE_KEY mismatch, or the cached ciphertext was tampered with or forged. Rotate the key and clear the cache."
+  echo "::error title=TokenCache::decrypt failed for ${BANK_TITLE} — TOKEN_CACHE_KEY mismatch, or the cached ciphertext was tampered with, forged or made for another bank. Rotate the key and clear the cache."
   rm -f "$PLAIN_FILE"
   exit 1
 fi

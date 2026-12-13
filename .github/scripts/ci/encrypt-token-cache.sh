@@ -53,10 +53,14 @@ if [ -z "${CACHE_KEY:-}" ]; then
   exit 0
 fi
 
+# Every bank shares CACHE_KEY, so the payload names its bank: gpg seals the
+# file name inside the encrypted, integrity-checked packet, and
+# decrypt-token-cache.sh takes only its own bank's name.
 if ! gpg --batch --quiet --yes --pinentry-mode loopback \
         --passphrase-fd 3 \
         --symmetric --cipher-algo AES256 --s2k-mode 3 \
         --s2k-count 65011712 --s2k-digest-algo SHA512 \
+        --set-filename "${BANK_LOWER}-token.cache" \
         --output "$ENC_FILE" \
         "$PLAIN_FILE" 3<<<"$CACHE_KEY"; then
   echo "::warning title=TokenCache::encrypt failed for ${BANK_TITLE} — token will not persist across runs"
