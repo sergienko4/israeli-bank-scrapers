@@ -54,6 +54,10 @@ The `Docs` job installs the hash-pinned Python docs lock with
 `pip install --require-hashes`; `DocsDependencyPins.test.ts` pins the lock and
 both workflow commands.
 
+`SonarCloud` reads `SONAR_TOKEN`, so it installs without the npm cache, like
+every job that reads a secret; see
+[Jobs that read secrets restore no cache](ci.md#jobs-that-read-secrets-restore-no-cache).
+
 `Release` is **not** gated on the scans. That preserves the behaviour release
 had as a standalone workflow, where a flaky Sonar run could never block cutting
 a release. The DAG reports both branches; it does not couple them.
@@ -132,6 +136,31 @@ Consequences to keep in mind:
 - A misconfiguration surfaces as a failed `publish` step, never as a silent
   bad publish.
 
+### Publishing only from `main`
+
+A run dispatched on another branch builds that branch's code, so nothing it
+builds is published:
+
+- The `publish` job in `release.yml` and the `deploy` job in `docs.yml` run
+  only when `github.ref` is `refs/heads/main`. release-please releases `main`
+  even from such a run; that release is left unpublished, `Release completed`
+  fails, and [Recovering a missed publish](#recovering-a-missed-publish)
+  publishes it.
+- `Append upgrade notes` checks out the release's tag, not the run's ref, so
+  the notes it adds to a release of `main` are `main`'s.
+- The `publish` job and the docs `build` job restore no Actions cache. Any
+  job that runs on `main` can save cache entries, and a restored entry is
+  unpacked before the build starts, so both build on a clean runner.
+
+These checks live in the workflow files, and a branch that edits them can
+remove them. What binds publishing to `main` is configuration outside the
+repository:
+
+| Setting | Where |
+|---|---|
+| The trusted publisher names the `npm-publish` environment | npmjs.com → package settings → Trusted publishing |
+| `npm-publish` and `github-pages` deploy from `main` only | GitHub → Settings → Environments → Deployment branches and tags |
+
 ## Known trade-offs
 
 **Releases are never cancelled, so verification is not superseded either.**
@@ -178,10 +207,12 @@ files change) and does not count as a failure.
 If release-please tagged a release but the publish did not run, re-run the
 pipeline manually rather than hand-publishing:
 
-**Actions → Main Pipeline → Run workflow → `force_publish: true`.**
+**Actions → Main Pipeline → Run workflow → branch `main` → `force_publish: true`.**
 
 The input is passed straight through to `release.yml`, which then publishes
-without requiring a fresh release.
+without requiring a fresh release, and checks npm for the version in `main`'s
+`package.json`. It is honoured on `main` only: dispatched on any other branch,
+the `Release Please` job fails with the reason instead.
 
 ## Rollback
 

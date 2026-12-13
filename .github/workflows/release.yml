@@ -50,8 +50,8 @@ permissions:
 # Job DAG:
 #
 #   release-please ─┬─→ stamp-compatibility (if a release PR exists)
-#                   ├─→ upgrade-notes (if release_created)
-#                   └─→ publish       (if release_created)
+#                   ├─→ upgrade-notes (if release_created, from its tag)
+#                   └─→ publish       (if release_created, on main only)
 #
 # No validate job — PR checks already passed before merge.
 # Publish uses npm ci + build (clean reproducible build for
@@ -72,14 +72,24 @@ jobs:
       # `release-please` emits the *string* `'false'` when it cuts no release,
       # and every non-empty string is truthy in a GitHub expression — so a bare
       # `||` fallback would always pick `'false'` and silently ignore
-      # `force_publish`. Compare both sides explicitly.
-      release_created: ${{ steps.release.outputs.release_created == 'true' || inputs.force_publish == 'true' }}
+      # `force_publish`. Compare both sides explicitly. `force_publish` counts
+      # only on `main`: a dispatch can name any branch, and publishing ships
+      # whatever that branch contains.
+      release_created: ${{ steps.release.outputs.release_created == 'true' || (inputs.force_publish == 'true' && github.ref == 'refs/heads/main') }}
       tag_name: ${{ steps.release.outputs.tag_name }}
       version: ${{ steps.release.outputs.version }}
       # The release PR release-please opened or refreshed, as JSON. Empty on
       # the run that cuts the release, because the PR has just been merged.
       pr: ${{ steps.release.outputs.pr }}
     steps:
+      # `release_created` above ignores a forced publish dispatched from another
+      # branch, which on its own would end the run green having done nothing.
+      # Fail with the reason instead.
+      - name: Refuse force_publish outside main
+        if: inputs.force_publish == 'true' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::force_publish publishes only from main. Run Main Pipeline on main instead."
+          exit 1
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         with:
@@ -148,6 +158,8 @@ jobs:
   # release-please writes the changelog (what changed); this adds the part a
   # consumer actually needs on upgrade (whether they must do anything). Runs
   # only for real releases — a `force_publish` dispatch has no tag to edit.
+  # The notes come from the release's tag: release-please always releases
+  # `main`, but a run dispatched on another branch checks that branch out.
   upgrade-notes:
     name: Append upgrade notes
     needs: [release-please]
@@ -159,6 +171,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
           # Tags let the selector include only the newest release's sentinel
           # entries, never a pending note when re-rendering an old release.
           fetch-depth: 0
@@ -183,7 +196,11 @@ jobs:
   publish:
     name: Publish to NPM
     needs: [release-please]
-    if: needs.release-please.outputs.release_created == 'true'
+    # release-please always releases `main`, even from a run dispatched on
+    # another branch, but this job would build that branch's checkout. Such a
+    # release is not published here; `release-complete` then fails, and a
+    # `force_publish` run on `main` recovers it.
+    if: needs.release-please.outputs.release_created == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # npm scans every publish before the version becomes installable, so most
     # of this job is spent waiting for the registry rather than working. The
@@ -224,7 +241,10 @@ jobs:
           # tool cache, and 24.0–24.4 bundle an npm older than 11.5.1.
           check-latest: true
           registry-url: https://registry.npmjs.org/
-          cache: npm
+          # No Actions cache. A restored cache is unpacked before `npm ci` runs,
+          # and any job on `main` can save entries this job would restore, so
+          # the tarball npm ships is built on a clean runner.
+          package-manager-cache: false
       - name: Require npm 11.5.1+ for Trusted Publishing
         # Defence in depth behind `check-latest`: should an older npm ever
         # arrive, the OIDC exchange is skipped and publish dies with
@@ -270,12 +290,16 @@ jobs:
       # version is not installable for minutes after it is accepted. Read it
       # back as a consumer would. This is the step that decides the release.
       - name: Verify the release is installable
+        # A `force_publish` run that cuts no release gets no version from
+        # release-please, while `npm publish` shipped the checked-out
+        # `package.json`'s; check that one rather than fail on a blank.
         env:
           VERSION: ${{ needs.release-please.outputs.version }}
         run: |
           set -euo pipefail
           echo "npm publish outcome: ${PUBLISH_OUTCOME:-unknown}"
           PKG_NAME=$(node -p "require('./package.json').name")
+          VERSION="${VERSION:-$(node -p "require('./package.json').version")}"
           bash .github/scripts/ci/verify-npm-publish.sh "$PKG_NAME" "$VERSION"
 
   # A release-please release that never reaches npm is the worst outcome

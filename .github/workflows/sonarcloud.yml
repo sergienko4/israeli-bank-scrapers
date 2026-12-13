@@ -64,6 +64,8 @@ jobs:
       - name: Setup Node + Dependencies
         if: steps.changes.outputs.src == 'true'
         uses: $/.github/actions/setup-node-deps
+        with:
+          cache: 'false'
 
       - name: Run unit tests with coverage
         if: steps.changes.outputs.src == 'true'

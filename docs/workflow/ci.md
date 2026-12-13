@@ -11,6 +11,8 @@ source-files:
   - .github/scripts/ci/consumer-install.sh
   - .github/scripts/ci/consumer-smoke.cjs
   - .github/scripts/ci/consumer-smoke.mjs
+  - .github/actions/setup-node-deps/action.yml
+  - .github/scripts/ci/decrypt-token-cache.sh
   - scripts/check-node-support.mjs
 ---
 
@@ -68,10 +70,11 @@ Pull requests are accepted **only from branches in this repository**. A PR
 opened from a fork is commented on and closed automatically by
 `.github/workflows/no-fork-prs.yml`.
 
-The reason is that a fork PR cannot clear this matrix. GitHub never exposes
-repository secrets to a cross-repository PR, so every gate that needs one —
-the real-bank E2E matrices above all — is skipped or fails. A fork PR can
-therefore never produce the evidence this project merges on.
+The reason is that a fork PR cannot clear this matrix. GitHub passes no
+secret other than `GITHUB_TOKEN` to a cross-repository PR, so every gate
+that needs one — the real-bank E2E matrices above all — is skipped or
+fails. A fork PR can therefore never produce the evidence this project
+merges on.
 `.github/scripts/ci/compute-gate-booleans.sh` already encodes that split as
 `trusted_event`; closing on arrival simply stops the dead end from being
 opened in the first place.
@@ -133,8 +136,10 @@ matrix leg or a PR-triggered workflow has to update it.
   (`opened`, `reopened`) adds 1 job; Dependabot's PRs never come from a
   fork, so both never run on one PR. `cache-cleanup.yml` runs only on
   `closed`.
-- **After Validate.** Once `Validate` passes and a reviewer approves a group,
-  its E2E-real legs start: 13 across the 5 groups (4, 2, 3, 1 and 3).
+- **After Validate.** Once `Validate` passes and a reviewer approves a
+  group's gate and then
+  [its legs](#real-bank-secrets-live-in-approval-environments), the legs
+  start: 13 across the 5 groups (4, 2, 3, 1 and 3).
   Group A's Discount, VisaCal, Isracard and Max legs, Group B's
   Hapoalim and Beinleumi legs, Group D's Amex leg and Group E's Yahav
   and Mizrahi legs log in over the bank's API. All groups use HTTP and
@@ -143,7 +148,11 @@ matrix leg or a PR-triggered workflow has to update it.
   leg reuses a pre-enrolled identity; without it the pipeline derives a
   per-user identity from the seed carried in `otpLongTermToken` and the first
   run spends the two device OTPs. A
-  group holds its approval gate's runner or its legs', never both. Only
+  group holds its approval gate's runner or its legs', never both. Group C's
+  legs also wait for its one-runner
+  [token hand-off](#jobs-that-read-secrets-restore-no-cache), which ends
+  before they start; `PushConcurrencyBound.test.ts` counts it as a fourth
+  group C leg, so its model reaches 18, its bound. Only
   `SonarCloud Scan` and CodeQL may still be running beside them, plus
   GitHub's 2 runs: 13 + 2 + 2 = 17. Dependency Review, Validate PR Title, PR
   Body Compliance and the Workflow Security Scan are not counted: on 31
@@ -183,16 +192,85 @@ delete is re-checked: if another run already removed the caches, the job
 still passes; if any are left, it fails. `CacheCleanupGate.test.ts` runs the
 committed script against a stubbed `gh` to pin all of this.
 
+## Jobs that read secrets restore no cache
+
+BLUF: a job that reads a secret restores no Actions cache, so a planted
+cache entry never runs beside a secret. `SecretJobCacheGate.test.ts`
+checks every workflow job, counting the secrets its workflow-level `env`
+passes it and the local composites it calls.
+
+- **Why.** A restored entry is unpacked onto the runner, as the runner's user,
+  before the job's next step, so it can replace the checked-out scripts or
+  the installed packages. Any job that runs on `main` can save an entry, one
+  that runs a dependency's install script included, and a PR run restores
+  `main`'s entries.
+- **npm cache.** SonarCloud (in `pr.yml` and `sonarcloud.yml`) and the five
+  E2E-real groups call `setup-node-deps` with `cache: 'false'`, so `npm ci`
+  runs without the npm cache there. Jobs without secrets keep it.
+- **Warm tokens.** Group C (OneZero, Pepper, PayBox) keeps each bank's
+  long-term OTP token as GPG ciphertext in a `tokens-<Bank>-` cache, so most
+  runs skip the SMS OTP. The `E2E Real C — token hand-off` job restores the
+  three entries with no checkout, no secret and no `GITHUB_TOKEN`
+  permissions, and passes only the `.gpg` files on, as an artifact kept for
+  one day. That is the same ciphertext any PR job can already restore.
+- **Authenticated decrypt.** `decrypt-token-cache.sh` takes a file only when
+  gpg decrypts it under `TOKEN_CACHE_KEY` and its integrity check passes. A
+  zero exit alone is not enough: gpg also "decrypts" a message that was never
+  encrypted. The three banks share the key, so the file must also carry its
+  own bank's name, which `encrypt-token-cache.sh` seals inside the encrypted
+  packet: one bank's token cannot reach another bank's leg. The plaintext is
+  capped at 64 KiB. A rejected file fails the leg and is not saved again; a
+  bank with no file starts cold.
+- **Rotating `TOKEN_CACHE_KEY`.** Entries saved under the old key no longer
+  decrypt, so delete them when rotating it: `gh cache list --key tokens-`
+  lists them and `gh cache delete <id>` removes one.
+- **Re-runs.** Re-running failed jobs reuses the first attempt's artifact. A
+  token refreshed since then is not used, and the leg may log in cold.
+
+## Real-bank secrets live in approval environments
+
+BLUF: each E2E-real leg names its group's approval environment, so the
+group's secrets can live there rather than in the repository, where any job
+a branch of this repository runs can read them.
+`SecretJobEnvironmentGate.test.ts` checks that every job that reads a secret
+other than a CI token names an environment, and `PrYamlGateHardening.test.ts`
+pins each leg to its gate's environment.
+
+- **Two approvals per group.** The gate asks first and holds no secret. Its
+  legs then ask again, because they name the same environment: one approval
+  releases every leg waiting at that moment, and a leg that reaches the wait
+  later, queued on its bank or re-run, asks again.
+- **Approve or reject promptly.** A leg waiting for approval can hold its
+  bank's `concurrency` group, so other runs' legs for that bank wait behind
+  it.
+- **No deployments.** The legs set `deployment: false`. They still get the
+  environment's secrets, wait timer and required reviewers, but record no
+  deployment. A custom deployment protection rule app on the environment
+  would fail them.
+- **Group C's token hand-off** names no environment: it reads no secret. Its
+  artifact is kept for one day, so legs approved later than that start cold.
+- **CI tokens stay in the repository.** `GITHUB_TOKEN`, SonarCloud's
+  `SONAR_*`, read on every PR, and release-please's `RELEASE_TOKEN`, read on
+  `main`, need no approval by design.
+- **Owner setup.** In each of `e2e-real-group-a` … `e2e-real-group-e`, add
+  required reviewers and store the group's secrets: its banks' credentials,
+  `TOKEN_CACHE_KEY` in C, and a copy of each shared one — `OCI_DIAG_PAR_URL`
+  in all five, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in B and C. Then
+  delete the repository-level copies. Until then the legs read those, and an
+  environment secret overrides a repository secret of the same name. An
+  environment GitHub creates on first use has no reviewers, so its jobs run
+  unapproved.
+
 ## The lint tooling is probed daily
 
 `.github/workflows/dev-tooling-watch.yml` is not a gate either. Every day at
-03:17 UTC it installs the newest same-major release of each `lint-tooling`
-package and runs the static gates on them, so a rule that breaks the next
-lint-tooling update normally shows up before that update opens. The report is
-on the run's summary. One issue labelled `dev-tooling-watch` follows the last
-verdict written: open, with a link to that run, after `fail` or `error`, and
-closed after `pass` or `no-candidate`. See
-[Dependency updates](dependency-updates.md#the-dev-tooling-watch).
+03:17 UTC it installs, in a container, the newest same-major release of each
+`lint-tooling` package and runs the static gates on them, so a rule that
+breaks the next lint-tooling update normally shows up before that update
+opens. The report is on the run's summary. One issue labelled
+`dev-tooling-watch` follows the last verdict written: open, with a link to
+that run, after `fail` or `error`, and closed after `pass` or `no-candidate`.
+See [Dependency updates](dependency-updates.md#the-dev-tooling-watch).
 
 ## Static checks
 

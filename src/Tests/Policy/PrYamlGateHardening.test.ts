@@ -407,6 +407,24 @@ describe('PrYamlGateHardening — the real-bank gates keep their access controls
       });
     }
   });
+
+  // The legs hold the group's secrets, so they name the gate's environment
+  // too: one click then releases every waiting leg. `deployment: false`
+  // keeps the secrets and the reviewers without a deployment per leg.
+  it("[PR-YAML-REAL-GATE] every credential-bearing matrix job names its gate's environment", () => {
+    const doc = loadPrYaml();
+    const jobs = doc.jobs ?? {};
+    const matrices = jobEntries(doc).filter(([key]): boolean => REAL_MATRIX_KEYS.test(key));
+
+    expect(matrices).toHaveLength(5);
+    for (const [key, job] of matrices) {
+      const gate = jobs[`${key}-gate`] ?? {};
+      expect({ job: key, environment: job.environment }).toStrictEqual({
+        job: key,
+        environment: { name: gate.environment, deployment: false },
+      });
+    }
+  });
 });
 
 /** The job whose only purpose is to exercise a real bash 3.2. */

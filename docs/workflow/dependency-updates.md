@@ -2,7 +2,9 @@
 source-files:
   - .github/dependabot.yml
   - .github/workflows/dev-tooling-watch.yml
+  - docker/Dockerfile.dev-tooling-probe
   - scripts/dev-tooling-watch.mjs
+  - scripts/dev-tooling/probe-in-container.sh
   - scripts/dev-tooling/watch.mjs
   - .github/workflows/dependabot-auto-merge.yml
 ---
@@ -34,8 +36,11 @@ group's `exclude-patterns`, so the split does not depend on group order.
 An update type a group does not list, such as a major for `lint-tooling`,
 arrives as a pull request of its own.
 
-GitHub Actions (`actions`), the CI mirror image (`docker/`) and the Zensical
-docs toolchain (`mkdocs-toolchain`, pip) have one group each.
+GitHub Actions (`actions`) and the Zensical docs toolchain
+(`mkdocs-toolchain`, pip) have one group each. The `docker/` entry has none:
+it bumps the CI mirror image's Ubuntu and the dev-tooling probe's Node in a
+pull request each, the Node image within `.nvmrc`'s major (see
+[the dev-tooling watch](#the-dev-tooling-watch)).
 
 ## Why lint tooling has its own group
 
@@ -61,7 +66,8 @@ Dependabot opens the npm updates on Monday at 07:00 UTC, so the watch normally
 looks at the newest releases before every grouped update. That order is best
 effort: GitHub can delay a scheduled run, or drop it under load, most often at
 the top of the hour, hence the odd minute. Its job `probe` runs
-`scripts/dev-tooling-watch.mjs`, which:
+`scripts/dev-tooling-watch.mjs` in a container (see **The container** below),
+which:
 
 1. reads the `lint-tooling` patterns from `.github/dependabot.yml` and takes
    every devDependency they match;
@@ -77,7 +83,7 @@ the top of the hour, hence the odd minute. Its job `probe` runs
 Each command gets at most 10 minutes, and all of them together 30; a command
 the budget leaves no time for is not started, and one that runs out of time is
 killed with `SIGKILL`, which it cannot ignore. The probe job's 45-minute
-timeout leaves 15 minutes beyond that budget for checkout, Node setup and
+timeout leaves 15 minutes beyond that budget for checkout, the image pull and
 `npm ci`. The budget starts with the probe script, so only a setup that takes
 longer ends the job before the probe writes its verdict.
 
@@ -95,14 +101,38 @@ opens or edits one issue titled `Dev-tooling watch`, labelled
 a link to the run. A registry outage fails the probe (exit 2) and leaves the
 issue as it was.
 
+**The container.** `scripts/dev-tooling/probe-in-container.sh` runs the probe
+in a throwaway container built from `docker/Dockerfile.dev-tooling-probe`. The
+container gets the files git tracks, as an archive on its stdin, and nothing
+else: no `.env`, no `node_modules`, no mount of the checkout. It runs as the
+runner's user, with every capability dropped and no new privileges, and gets
+nothing from the runner's environment: the launcher passes `HOME`,
+`TINI_KILL_PROCESS_GROUP=1`, so that Ctrl-C or a cancelled run reaches npm and
+node, not just the shell that waits on them, and the proxy variables Docker
+would otherwise copy in from its client config, set empty, so the probe reaches
+the registry directly. It can write to one directory, which must start empty,
+and the launcher fails unless that directory ends up holding exactly
+`report.md` and `verdict.json`, as regular files: a symlink there would point
+the upload or the job summary at a file of the probe's choosing. The image is
+one exact Node release in `.nvmrc`'s major, pinned by digest; Dependabot bumps
+it within that major, and a Node major moves by hand, with `.nvmrc`. Docker Hub
+does not rate-limit pulls on GitHub-hosted runners
+([Publishing Docker images](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)),
+so the job does not log in; a failed pull fails it, as a registry outage does.
+
 A manual run (**Actions → Dev-tooling watch → Run workflow**) is a dry run
 unless `dry_run` is cleared: the report goes to the job summary only. To run
-the probe on your machine:
+the probe on your machine as CI does, with Docker:
 
 ```bash
-node scripts/dev-tooling-watch.mjs --out /tmp/dev-tooling-watch.md
-npm ci   # the probe changed node_modules; this restores the locked tree
+out="$(mktemp -d "$HOME/dev-tooling-watch.XXXXXX")"
+bash scripts/dev-tooling/probe-in-container.sh "$out"
 ```
+
+The directory must be empty or absent. A daemon in a VM, such as Colima or
+Lima, mounts only what the VM shares writable (Colima shares your home
+directory by default); the launcher stops in seconds when the container cannot
+write there. Your `node_modules` stays as it is.
 
 ## When the watch or a lint-tooling update is red
 

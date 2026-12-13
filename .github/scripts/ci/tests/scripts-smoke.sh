@@ -69,15 +69,20 @@ if ! command -v gpg >/dev/null 2>&1; then
   echo "  ! gpg not installed — skipping roundtrip"
 else
   ROUNDTRIP_PLAIN="/tmp/roundtripbank-token.cache"
+  ROUNDTRIP_ENC="/tmp/tokens-encrypted/roundtripbank-token.cache.gpg"
+  # decrypt reads the payload the token hand-off job delivers.
+  ROUNDTRIP_HANDOFF="/tmp/tokens-handoff/roundtripbank-token.cache.gpg"
+  mkdir -p /tmp/tokens-handoff
   echo "fake-jwt-eyJhbGciOiJIUzI1NiJ9.payload.signature" > "$ROUNDTRIP_PLAIN"
   ORIGINAL_BODY=$(cat "$ROUNDTRIP_PLAIN")
   export CACHE_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   bash "$SCRIPT_DIR/encrypt-token-cache.sh" "RoundtripBank" >/dev/null
-  if [ -f "/tmp/tokens-encrypted/roundtripbank-token.cache.gpg" ]; then enc_ok=1; else enc_ok=0; fi
+  if [ -f "$ROUNDTRIP_ENC" ]; then enc_ok=1; else enc_ok=0; fi
   assert_eq "encrypt produces ciphertext" "1" "$enc_ok"
   if [ ! -f "$ROUNDTRIP_PLAIN" ]; then shred_ok=1; else shred_ok=0; fi
   assert_eq "plaintext is shredded after encrypt" "1" "$shred_ok"
 
+  mv "$ROUNDTRIP_ENC" "$ROUNDTRIP_HANDOFF"
   bash "$SCRIPT_DIR/decrypt-token-cache.sh" "RoundtripBank" >/dev/null
   if [ -f "$ROUNDTRIP_PLAIN" ]; then dec_ok=1; else dec_ok=0; fi
   assert_eq "decrypt restores plaintext" "1" "$dec_ok"
@@ -96,6 +101,58 @@ else
   fi
   assert_eq "wrong key exits non-zero" "1" "$bad_key_ok"
 
+  # Forged payload: a literal packet that was never encrypted, named as this
+  # bank's sealed file. gpg exits 0 on it under any key and writes the forged
+  # token, so only the DECRYPTION_OKAY and GOODMDC checks can reject it.
+  export CACHE_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  SEALED_NAME="${ROUNDTRIP_PLAIN##*/}"
+  echo "forged-token" > /tmp/roundtrip-forged
+  gpg --batch --yes --store --set-filename "$SEALED_NAME" \
+    --output "$ROUNDTRIP_HANDOFF" /tmp/roundtrip-forged
+  forged_status=$(gpg --batch --yes --status-fd 1 --output /dev/null \
+    --decrypt "$ROUNDTRIP_HANDOFF" 2>/dev/null) || forged_status=""
+  forged_name=$(sed -n 's/^\[GNUPG:\] PLAINTEXT [^ ]* [^ ]* //p' <<<"$forged_status")
+  assert_eq "gpg alone takes the forged payload as this bank's" "$SEALED_NAME" "$forged_name"
+  if bash "$SCRIPT_DIR/decrypt-token-cache.sh" "RoundtripBank" >/dev/null 2>&1; then
+    forged_ok=0
+  else
+    forged_ok=1
+  fi
+  assert_eq "unencrypted payload exits non-zero" "1" "$forged_ok"
+  if [ -f "$ROUNDTRIP_PLAIN" ]; then forged_left=1; else forged_left=0; fi
+  assert_eq "unencrypted payload leaves no plaintext" "0" "$forged_left"
+
+  # Another bank's genuine payload. Every bank shares the key, so the same
+  # bytes decrypt for the bank that made them; only the sealed name differs.
+  OTHER_HANDOFF="/tmp/tokens-handoff/otherbank-token.cache.gpg"
+  echo "other-bank-jwt" > /tmp/otherbank-token.cache
+  bash "$SCRIPT_DIR/encrypt-token-cache.sh" "OtherBank" >/dev/null
+  mv /tmp/tokens-encrypted/otherbank-token.cache.gpg "$OTHER_HANDOFF"
+  cp "$OTHER_HANDOFF" "$ROUNDTRIP_HANDOFF"
+  bash "$SCRIPT_DIR/decrypt-token-cache.sh" "OtherBank" >/dev/null 2>&1
+  OTHER_BODY=$(cat /tmp/otherbank-token.cache 2>/dev/null)
+  assert_eq "a payload decrypts for the bank that made it" "other-bank-jwt" "$OTHER_BODY"
+  if bash "$SCRIPT_DIR/decrypt-token-cache.sh" "RoundtripBank" >/dev/null 2>&1; then
+    cross_bank_ok=0
+  else
+    cross_bank_ok=1
+  fi
+  assert_eq "another bank's payload exits non-zero" "1" "$cross_bank_ok"
+  if [ -f "$ROUNDTRIP_PLAIN" ]; then cross_bank_left=1; else cross_bank_left=0; fi
+  assert_eq "another bank's payload leaves no plaintext" "0" "$cross_bank_left"
+
+  # A real payload whose plaintext is over the 64 KiB cap is refused: the
+  # cap is what stops a compressed packet from filling the disk.
+  head -c 70000 /dev/zero | tr '\0' 'a' > "$ROUNDTRIP_PLAIN"
+  bash "$SCRIPT_DIR/encrypt-token-cache.sh" "RoundtripBank" >/dev/null
+  mv "$ROUNDTRIP_ENC" "$ROUNDTRIP_HANDOFF"
+  if bash "$SCRIPT_DIR/decrypt-token-cache.sh" "RoundtripBank" >/dev/null 2>&1; then
+    over_cap_ok=0
+  else
+    over_cap_ok=1
+  fi
+  assert_eq "plaintext over the cap exits non-zero" "1" "$over_cap_ok"
+
   # No-key path: must NOT fail; must skip gracefully.
   unset CACHE_KEY
   echo "fresh-token" > /tmp/nokeybank-token.cache
@@ -107,7 +164,9 @@ else
   assert_eq "encrypt without CACHE_KEY exits 0 (graceful skip)" "1" "$no_key_enc_ok"
 
   # Cleanup
-  rm -f /tmp/tokens-encrypted/roundtripbank-token.cache.gpg
+  rm -f "$ROUNDTRIP_ENC" "$ROUNDTRIP_HANDOFF" /tmp/roundtrip-forged
+  rm -f "$OTHER_HANDOFF" /tmp/otherbank-token.cache
+  rmdir /tmp/tokens-handoff 2>/dev/null || true
   rm -f /tmp/roundtripbank-token.cache
   rm -f /tmp/nokeybank-token.cache
 fi

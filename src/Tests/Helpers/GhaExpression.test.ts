@@ -13,12 +13,15 @@
  *   GHX-7  any syntax, lookup, function or comparison it does not model throws
  *   GHX-8  the job-level status follows the needed jobs and the run
  *   GHX-9  `&&` and `||` yield the operand that decides them, not a boolean
- *   GHX-10 `steps.<id>.outcome`, `steps.<id>.outputs.<name>` and
- *          `github.<name>` read the step and event the context supplies
+ *   GHX-10 `steps.<id>.outcome`, `steps.<id>.outputs.<name>`, `github.<name>`
+ *          and `inputs.<name>` read the step, event and inputs the context
+ *          supplies
+ *   GHX-11 a `${{ … }}` value yields the string GitHub stores, with no
+ *          implicit `success()`
  */
 
 import type { IGhaContext, INeed } from './GhaExpression.js';
-import { evaluateIf, jobStatus, namesStatusFunction } from './GhaExpression.js';
+import { evaluateIf, evaluateValue, jobStatus, namesStatusFunction } from './GhaExpression.js';
 
 const OUTPUTS = { on: 'true', off: 'false', blank: '', mixed: 'TrUe' };
 
@@ -57,16 +60,18 @@ const PROTOTYPE_CASES = PROTOTYPE_NAMES.flatMap((name): (readonly [string, RegEx
   [`steps.ready.${name}`, /unmodelled lookup/u],
   [`steps.ready.outputs.${name}`, /unmodelled lookup/u],
   [`github.${name}`, /unmodelled lookup/u],
+  [`inputs.${name}`, /unmodelled lookup/u],
 ]);
 const SUCCEEDED = contextWith('success');
 const FAILED = contextWith('failure');
 const SKIPPED = contextWith('skipped');
 const CANCELLED = contextWith('success', true);
 
-/** The steps and event a step-level condition reads: `ready` succeeded, on a pull request. */
+/** What a step-level condition reads: `ready` succeeded, on a pull request, `force` set. */
 const STEP_LEVEL = {
   steps: { ready: { outcome: 'success', outputs: { skip: 'true' } } },
   github: { event_name: 'pull_request' },
+  inputs: { force: 'true' },
 };
 const SUCCEEDED_AT_STEP_LEVEL: IGhaContext = { ...SUCCEEDED, ...STEP_LEVEL };
 const AFTER_A_FAILED_STEP: IGhaContext = { ...FAILED, ...STEP_LEVEL };
@@ -153,6 +158,7 @@ describe('GhaExpression', () => {
     ['an unknown field', "needs.a.status == 'success'", RangeError],
     ['a path past result', "needs.a.result.x == 'success'", RangeError],
     ['a context the caller did not supply', "github.event_name == 'push'", RangeError],
+    ['inputs the caller did not supply', "inputs.force == 'true'", RangeError],
     ['a step the caller did not supply', "steps.ready.outcome == 'success'", RangeError],
     ['a mixed-type comparison', 'needs.a.outputs.on == true', RangeError],
     ['a string yielded by && compared to a boolean', "(true && 'false') == true", RangeError],
@@ -177,6 +183,8 @@ describe('GhaExpression', () => {
     ['a path past outcome', "steps.ready.outcome.x == 'success'"],
     ['an unknown github field', "github.ref == 'main'"],
     ['a path past a github field', "github.event_name.x == 'push'"],
+    ['an unknown input', "inputs.ghost == 'true'"],
+    ['a path past an input', "inputs.force.x == 'true'"],
   ])('[GHX-7] throws on %s', (_name, source) => {
     expect(() => evaluateIf(source, SUCCEEDED_AT_STEP_LEVEL)).toThrow(RangeError);
   });
@@ -214,9 +222,21 @@ describe('GhaExpression', () => {
     ["!cancelled() && steps.ready.outputs.skip == 'true'", true],
     ["!cancelled() && github.event_name == 'PULL_REQUEST'", true],
     ["!cancelled() && github.event_name == 'push'", false],
+    ["!cancelled() && inputs.force == 'TRUE'", true],
+    ["!cancelled() && inputs.force == 'false'", false],
     ["steps.ready.outcome == 'success'", false],
   ])('[GHX-10] after a failed step, %s is %s', (source, expected) => {
     const isRun = evaluateIf(source, AFTER_A_FAILED_STEP);
     expect(isRun).toBe(expected);
+  });
+
+  it.each([
+    ["steps.ready.outputs.skip == 'true'", 'true'],
+    ["${{ github.event_name == 'push' || inputs.force == 'x' }}", 'false'],
+    ['github.event_name', 'pull_request'],
+    ["inputs.force && 'yes'", 'yes'],
+  ])('[GHX-11] after a failed step, the value %s is %j', (source, expected) => {
+    const value = evaluateValue(source, AFTER_A_FAILED_STEP);
+    expect(value).toBe(expected);
   });
 });

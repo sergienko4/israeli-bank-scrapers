@@ -1,0 +1,15 @@
+# Dev-tooling probe — the image scripts/dev-tooling/probe-in-container.sh
+# runs the daily dev-tooling watch in. The watch installs lint-tooling
+# releases no one here has reviewed and runs them, so they run in a
+# throwaway container rather than on the runner or a developer's machine.
+#
+# Nothing is added to the image: the probe brings the tracked files in and
+# runs `npm ci` itself.
+#
+# The tag names an exact Node release, in the same major as .nvmrc; the
+# digest pins its content. Dependabot (`.github/dependabot.yml`,
+# `package-ecosystem: docker`) bumps both with each Node release of that
+# major, so the patch can run ahead of .nvmrc: the gates the probe runs do
+# not depend on it. Dependabot skips node majors; a major moves by hand,
+# with .nvmrc.
+FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
