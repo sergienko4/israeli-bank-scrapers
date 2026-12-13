@@ -13,8 +13,9 @@
  * publish a branch with no release at all; and a dispatched docs run would
  * deploy a branch's site. A run on another ref also uses that ref's copy of
  * these files, so the guards stop a mistaken dispatch, not a hostile branch:
- * the environments' deployment-branch rules are the binding control. The
- * guards keep the workflow from trying, and keep a refused attempt red.
+ * the environments' deployment-branch rules are the binding control, so the
+ * jobs that ship must name them. The guards keep the workflow from trying,
+ * and keep a refused attempt red.
  *
  * <p>The jobs that publish also build on a clean runner. A restored Actions
  * cache is unpacked before `npm ci` or `pip install` runs, and any job on
@@ -31,6 +32,8 @@
  *   RPB-3  a release that is created but not published fails the run
  *   RPB-4  the docs site deploys from `main` only
  *   RPB-5  neither workflow restores an Actions cache, composites included
+ *   RPB-6  `publish` and `deploy` run in the environments whose
+ *          deployment-branch rules bind them
  */
 
 import { spawnSync } from 'node:child_process';
@@ -57,6 +60,12 @@ const RELEASE_ACTION = 'googleapis/release-please-action@';
 /** The step in `release-complete` that fails unless `publish` succeeded. */
 const PUBLISH_RESULT_VAR = 'PUBLISH_RESULT';
 
+/** Each job that ships, and the environment whose branch rules bind it. */
+const SHIPPING_JOBS = [
+  [RELEASE_FILE, 'publish', 'npm-publish'],
+  [DOCS_FILE, 'deploy', 'github-pages'],
+] as const;
+
 /** Status where nothing earlier has failed. */
 const RUNNING: IGhaStatus = { success: true, failure: false, cancelled: false };
 
@@ -74,6 +83,7 @@ interface IStep {
 /** The parts of a job this suite reads. */
 interface IJob {
   readonly if?: string;
+  readonly environment?: string | { readonly name?: string };
   readonly outputs?: Readonly<Record<string, string>>;
   readonly steps?: readonly IStep[];
   readonly 'continue-on-error'?: unknown;
@@ -342,6 +352,18 @@ function workflowSteps(file: string): readonly ICacheStep[] {
   return jobs.flatMap((job): readonly ICacheStep[] => expandSteps(job.steps ?? []));
 }
 
+/**
+ * The environment a job runs in; GitHub takes a bare name or a `name:`.
+ *
+ * @param job - The job.
+ * @returns The environment's name; empty when the job names none.
+ */
+function environmentOf(job: IJob): string {
+  const environment = job.environment;
+  if (typeof environment === 'string') return environment;
+  return environment?.name ?? '';
+}
+
 describe('ReleasePublishBranchGate', () => {
   it.each(SCENARIOS)('[RPB-1] $label', scenario => {
     const verdict = verdictOf(scenario);
@@ -402,5 +424,11 @@ describe('ReleasePublishBranchGate', () => {
     const problems = steps.flatMap(cacheRestores);
     expect(problems).toEqual([]);
     expect(steps.filter(isSetupNode).length).toBeGreaterThan(0);
+  });
+
+  it.each(SHIPPING_JOBS)('[RPB-6] %s#%s_ShouldRunInEnvironment_%s', (file, key, environment) => {
+    const job = jobOf(file, key);
+    const named = environmentOf(job);
+    expect(named).toBe(environment);
   });
 });
