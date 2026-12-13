@@ -13,9 +13,9 @@ inputs:
   cache:
     description: >-
       'true' (the default) restores and saves the npm cache; 'false' installs
-      without it. Every job that reads a repository secret passes 'false': any
-      job that runs on `main` can save a cache entry, and a restored entry is
-      unpacked before `npm ci` runs, beside the job's secrets.
+      without it. Every job that reads a secret passes 'false': any job that
+      runs on `main` can save a cache entry, and a restored entry is unpacked
+      before `npm ci` runs, beside the job's secrets.
     required: false
     default: 'true'
 

@@ -16,7 +16,7 @@ See also: [CONTRIBUTING.md](https://github.com/sergienko4/israeli-bank-scrapers/
 
 > **Pull requests are accepted only from branches in this repository.** A PR
 > opened from a fork is closed automatically — CI gates on real-bank E2E runs
-> that need repository secrets, and GitHub never exposes those to a
+> that need secrets, and GitHub never exposes those to a
 > cross-repository PR, so a fork PR can never go green. If you do not have
 > write access, open an issue with the change and the reasoning behind it;
 > a pasted diff is enough to act on and you will be credited in the commit.

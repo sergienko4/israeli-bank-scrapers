@@ -70,10 +70,11 @@ Pull requests are accepted **only from branches in this repository**. A PR
 opened from a fork is commented on and closed automatically by
 `.github/workflows/no-fork-prs.yml`.
 
-The reason is that a fork PR cannot clear this matrix. GitHub never exposes
-repository secrets to a cross-repository PR, so every gate that needs one —
-the real-bank E2E matrices above all — is skipped or fails. A fork PR can
-therefore never produce the evidence this project merges on.
+The reason is that a fork PR cannot clear this matrix. GitHub passes no
+secret other than `GITHUB_TOKEN` to a cross-repository PR, so every gate
+that needs one — the real-bank E2E matrices above all — is skipped or
+fails. A fork PR can therefore never produce the evidence this project
+merges on.
 `.github/scripts/ci/compute-gate-booleans.sh` already encodes that split as
 `trusted_event`; closing on arrival simply stops the dead end from being
 opened in the first place.
@@ -135,8 +136,10 @@ matrix leg or a PR-triggered workflow has to update it.
   (`opened`, `reopened`) adds 1 job; Dependabot's PRs never come from a
   fork, so both never run on one PR. `cache-cleanup.yml` runs only on
   `closed`.
-- **After Validate.** Once `Validate` passes and a reviewer approves a group,
-  its E2E-real legs start: 13 across the 5 groups (4, 2, 3, 1 and 3).
+- **After Validate.** Once `Validate` passes and a reviewer approves a
+  group's gate and then
+  [its legs](#real-bank-secrets-live-in-approval-environments), the legs
+  start: 13 across the 5 groups (4, 2, 3, 1 and 3).
   Group A's Discount, VisaCal, Isracard and Max legs, Group B's
   Hapoalim and Beinleumi legs, Group D's Amex leg and Group E's Yahav
   and Mizrahi legs log in over the bank's API. All groups use HTTP and
@@ -191,8 +194,8 @@ committed script against a stubbed `gh` to pin all of this.
 
 ## Jobs that read secrets restore no cache
 
-BLUF: a job that reads a repository secret restores no Actions cache, so a
-planted cache entry never runs beside a secret. `SecretJobCacheGate.test.ts`
+BLUF: a job that reads a secret restores no Actions cache, so a planted
+cache entry never runs beside a secret. `SecretJobCacheGate.test.ts`
 checks every workflow job, counting the secrets its workflow-level `env`
 passes it and the local composites it calls.
 
@@ -220,6 +223,40 @@ passes it and the local composites it calls.
   lists them and `gh cache delete <id>` removes one.
 - **Re-runs.** Re-running failed jobs reuses the first attempt's artifact. A
   token refreshed since then is not used, and the leg may log in cold.
+
+## Real-bank secrets live in approval environments
+
+BLUF: each E2E-real leg names its group's approval environment, so the
+group's secrets can live there rather than in the repository, where any job
+a branch of this repository runs can read them.
+`SecretJobEnvironmentGate.test.ts` checks that every job that reads a secret
+other than a CI token names an environment, and `PrYamlGateHardening.test.ts`
+pins each leg to its gate's environment.
+
+- **Two approvals per group.** The gate asks first and holds no secret. Its
+  legs then ask again, because they name the same environment: one approval
+  releases every leg waiting at that moment, and a leg that reaches the wait
+  later, queued on its bank or re-run, asks again.
+- **Approve or reject promptly.** A leg waiting for approval can hold its
+  bank's `concurrency` group, so other runs' legs for that bank wait behind
+  it.
+- **No deployments.** The legs set `deployment: false`. They still get the
+  environment's secrets, wait timer and required reviewers, but record no
+  deployment. A custom deployment protection rule app on the environment
+  would fail them.
+- **Group C's token hand-off** names no environment: it reads no secret. Its
+  artifact is kept for one day, so legs approved later than that start cold.
+- **CI tokens stay in the repository.** `GITHUB_TOKEN`, SonarCloud's
+  `SONAR_*`, read on every PR, and release-please's `RELEASE_TOKEN`, read on
+  `main`, need no approval by design.
+- **Owner setup.** In each of `e2e-real-group-a` … `e2e-real-group-e`, add
+  required reviewers and store the group's secrets: its banks' credentials,
+  `TOKEN_CACHE_KEY` in C, and a copy of each shared one — `OCI_DIAG_PAR_URL`
+  in all five, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in B and C. Then
+  delete the repository-level copies. Until then the legs read those, and an
+  environment secret overrides a repository secret of the same name. An
+  environment GitHub creates on first use has no reviewers, so its jobs run
+  unapproved.
 
 ## The lint tooling is probed daily
 

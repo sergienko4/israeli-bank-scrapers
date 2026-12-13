@@ -89,9 +89,12 @@ defaults:
 #   dependency-review     — PR-only, independent.
 #
 # Each gate runs ONCE per PR — no overlap between validate and the
-# real-bank matrices. Five approval clicks per PR (gate-A … gate-E)
-# — intentional revert of the 2026-05-13 single-gate consolidation
-# so each category can be approved independently.
+# real-bank matrices. Two approval clicks per group, ten per PR: the
+# gate, then the group's legs, which name the same environment because
+# it holds their secrets (see the approval header above `dns-preflight`).
+# One environment per group is an intentional revert of the 2026-05-13
+# single-gate consolidation so each category can be approved
+# independently.
 #
 # Gates are mutually INDEPENDENT — all become approvable as
 # soon as `validate` + `dns-preflight` are green. The reviewer can
@@ -1177,10 +1180,11 @@ jobs:
   #     co-runs with Isracard) is honored by approving gate-D
   #     alone — Group A stays unreleased for an Amex-only run.
   #
-  # Four approval clicks per PR — one per category. The 4-gate
-  # design lets each category be approved independently (e.g. skip
-  # api-direct review when a PR only touches Isracard) and keeps
-  # secrets scoped to the runners that need them. Updated 2026-05-26
+  # Two approval clicks per category per PR: the gate, then its legs.
+  # One gate per category lets each be approved independently (e.g. skip
+  # api-direct review when a PR only touches Isracard), and each
+  # category's environment keeps its secrets scoped to the legs that
+  # need them. Updated 2026-05-26
   # to drop inter-group `needs:` so groups can also run concurrently
   # once each gate is released — the reviewer's click order does
   # not impose a serial pipeline. Group D (Amex) added 2026-06-26 to
@@ -1195,24 +1199,27 @@ jobs:
   # to forks (mirrors the prior gating of the now-removed E2eFull
   # step).
   # ──────────────────────────────────────────────────────────────
-  # Each gate concentrates an `environment:` approval requirement on
-  # ONE non-matrix job; the matrix below `needs:` the gate, so a
-  # SINGLE approval click releases ALL banks in that category.
-  # Without this indirection, putting `environment:` on a matrix
-  # job would spawn one approval per matrix cell — N clicks per
-  # gate instead of 1.
+  # Two approval clicks per group, both on the group's own environment.
+  # The gate comes first and holds no secret, so its approval decides on
+  # the group before any bank job is queued. The matrix legs name the
+  # SAME environment because it holds their secrets: an environment
+  # secret reaches only a job that names the environment, once
+  # approved. GitHub approves by environment, so one click releases
+  # every leg then waiting; a leg that reaches the wait later (queued
+  # on its bank's `concurrency` group, or re-run) asks again. A waiting
+  # leg can hold that `concurrency` slot, so approve or reject promptly.
+  # `deployment: false` on the legs keeps the secrets and the required
+  # reviewers but records no deployment per leg.
   #
-  # The five gates reference DISTINCT environments
-  # (`e2e-real-group-a`, `e2e-real-group-b`, `e2e-real-group-c`,
-  # `e2e-real-group-d`, `e2e-real-group-e`). Sharing one environment
-  # across them would
-  # let GitHub batch them into a single approval prompt — fine for an
-  # "approve everything" workflow but defeats per-category review.
-  # Required repo setup: Settings → Environments → create each of
-  # the four names above and attach reviewers; first runs against
-  # missing environments auto-create them WITHOUT reviewers (the
-  # workflow then passes through unapproved), so add reviewers
-  # right after the first run if not pre-created.
+  # The five groups use DISTINCT environments (`e2e-real-group-a` …
+  # `e2e-real-group-e`). Sharing one would let GitHub batch every group
+  # into a single approval prompt, defeating per-category review.
+  # Required repo setup: Settings → Environments → for each of the five,
+  # add required reviewers and store the group's bank secrets there (a
+  # secret several groups read, such as OCI_DIAG_PAR_URL, needs a copy
+  # in each), then delete the repository-level copies; until then the
+  # legs read those. A missing environment is auto-created on first run
+  # WITHOUT reviewers, and its jobs then pass through unapproved.
   # ──────────────────────────────────────────────────────────────
   # DNS Preflight — Israeli bank resolution sanity check.
   #
@@ -1292,20 +1299,9 @@ jobs:
       needs.dns-preflight.result == 'success' &&
       needs.validate.outputs.real_gates_enabled == 'true'
     runs-on: ubuntu-latest
-    # Per-group environment (2026-05-26): each gate references a
-    # DISTINCT GitHub environment so the reviewer must click
-    # "Approve" once per group. Sharing one environment across all
-    # three gates would let GitHub batch them into a single approval
-    # prompt — fine for "approve all" workflows but defeats the
-    # purpose of per-category review. Required setup: repo
-    # Settings → Environments → create `e2e-real-group-a` with the
-    # desired reviewers; same for `e2e-real-group-b` /
-    # `e2e-real-group-c` / `e2e-real-group-d` / `e2e-real-group-e`.
-    # Until the environments
-    # exist, GitHub
-    # auto-creates them on first run WITHOUT reviewers (the workflow
-    # passes through unapproved); flip-on protection by adding
-    # reviewers to each environment afterwards.
+    # Per-group environment, shared with this group's legs below: see
+    # the approval header above `dns-preflight` for the two clicks and
+    # the required repo setup.
     environment: e2e-real-group-a
     permissions:
       contents: read
@@ -1332,6 +1328,11 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    # The gate's environment again: it holds this group's secrets, and one
+    # click releases every waiting leg (see the approval header).
+    environment:
+      name: e2e-real-group-a
+      deployment: false
     # Non-OTP banks: Discount, VisaCal, Isracard and Max, all over
     # the API. Amex is no longer here — it now runs
     # in its OWN isolated Group D (`e2e-real-group-d` below) under a
@@ -1477,10 +1478,9 @@ jobs:
       needs.dns-preflight.result == 'success' &&
       needs.validate.outputs.real_gates_enabled == 'true'
     runs-on: ubuntu-latest
-    # DISTINCT environment `e2e-real-group-d` → one approval click for
-    # Amex alone. Auto-creates WITHOUT reviewers on first run (passes
-    # through unapproved); add reviewers in Settings → Environments to
-    # enforce the gate thereafter.
+    # DISTINCT environment `e2e-real-group-d`, shared with the Amex leg
+    # below, so Amex is approved on its own. Setup: see the approval
+    # header above `dns-preflight`.
     environment: e2e-real-group-d
     permissions:
       contents: read
@@ -1507,6 +1507,10 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    # The gate's environment, as in Group A.
+    environment:
+      name: e2e-real-group-d
+      deployment: false
     timeout-minutes: 25
     # Serialize same-bank runs repo-wide (see e2e-real-group-a above).
     # Rule #16: shared amex-isracard-mutex key (see Group A) keeps this
@@ -1600,8 +1604,8 @@ jobs:
     # Independent of Group A — once validate + dns-preflight are
     # green, all three category gates become approvable in parallel.
     # The reviewer can release Group B without waiting for Group A
-    # to finish (and vice-versa); within each group, banks still
-    # run in parallel under one approval.
+    # to finish (and vice-versa); within each group, one approval of
+    # the legs releases every bank, and they run in parallel.
     needs: [validate, dns-preflight]
     # See dns-preflight comment for `real_gates_enabled` semantics.
     # `!cancelled()` is load-bearing: `validate` runs under `always()`, and a
@@ -1620,8 +1624,8 @@ jobs:
       needs.dns-preflight.result == 'success' &&
       needs.validate.outputs.real_gates_enabled == 'true'
     runs-on: ubuntu-latest
-    # Distinct environment per the gate-A comment above — each
-    # group's approval click is independent.
+    # Distinct environment, shared with the legs: see the approval header
+    # above `dns-preflight`.
     environment: e2e-real-group-b
     permissions:
       contents: read
@@ -1648,6 +1652,10 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    # The gate's environment, as in Group A.
+    environment:
+      name: e2e-real-group-b
+      deployment: false
     timeout-minutes: 30
     # Serialize same-bank runs repo-wide. Critical for Hapoalim:
     # WAF risk-score escalation observed 2026-06-03 (PR #298 +
@@ -1764,8 +1772,8 @@ jobs:
       needs.dns-preflight.result == 'success' &&
       needs.validate.outputs.real_gates_enabled == 'true'
     runs-on: ubuntu-latest
-    # Distinct environment per the gate-A comment above — each
-    # group's approval click is independent.
+    # Distinct environment, shared with the legs: see the approval header
+    # above `dns-preflight`.
     environment: e2e-real-group-c
     permissions:
       contents: read
@@ -1829,6 +1837,8 @@ jobs:
           path: /tmp/tokens-encrypted/*-token.cache.gpg
           # Nothing restored means a cold start, not a failure.
           if-no-files-found: ignore
+          # A leg approved more than a day after this job finds nothing
+          # and starts cold.
           retention-days: 1
           # "Re-run all jobs" uploads again under the same name.
           overwrite: true
@@ -1852,6 +1862,11 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    # The gate's environment, as in Group A. The hand-off above names none:
+    # it reads no secret.
+    environment:
+      name: e2e-real-group-c
+      deployment: false
     timeout-minutes: 30
     # Serialize same-bank runs repo-wide. Cooldown step below adds a
     # 10-min minimum gap. Decrypting the hand-off job's ciphertext
@@ -2014,8 +2029,8 @@ jobs:
       needs.dns-preflight.result == 'success' &&
       needs.validate.outputs.real_gates_enabled == 'true'
     runs-on: ubuntu-latest
-    # Distinct environment per the gate-A comment above — each
-    # group's approval click is independent.
+    # Distinct environment, shared with the legs: see the approval header
+    # above `dns-preflight`.
     environment: e2e-real-group-e
     permissions:
       contents: read
@@ -2042,6 +2057,10 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    # The gate's environment, as in Group A.
+    environment:
+      name: e2e-real-group-e
+      deployment: false
     timeout-minutes: 30
     # Serialize same-bank runs repo-wide (see e2e-real-group-a above).
     concurrency:

@@ -20,7 +20,7 @@
 #
 # Inputs:
 #   $1            — Bank name (OneZero | Pepper | PayBox).
-#   $CACHE_KEY    — 32-byte hex symmetric passphrase (repo secret
+#   $CACHE_KEY    — 32-byte hex symmetric passphrase (secret
 #                   TOKEN_CACHE_KEY). When unset OR empty, exits 0
 #                   without action (graceful degradation: tests will
 #                   walk full OTP flow).
