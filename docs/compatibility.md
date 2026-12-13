@@ -13,6 +13,14 @@ Raised from `>= 22.14.0` in 9.0.0. Enforced by the `engines` field, so npm warns
 
 ## Release notes
 
+### Unreleased - Credentials that are not strings are refused
+
+**Impact:** Behavior
+
+The public boundary now refuses a credential field whose value is not a string, such as an array, an object, a number or a boolean, with a GENERIC failure `<field> must be a string`, before the credential enricher or any bank request runs. `otpCodeRetriever` must be a function (`otpCodeRetriever must be a function`). A field set to `null` or `undefined` still counts as absent. Before, such a value skipped the length caps and could reach a bank request at any size.
+
+**What to do:** Pass each credential as a string or leave it out, and pass `otpCodeRetriever` as a function.
+
 ### Unreleased - Shape callback throws and GraphQL errors omit the bank's text
 
 **Impact:** Behavior

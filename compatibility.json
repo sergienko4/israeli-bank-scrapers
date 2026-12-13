@@ -10,6 +10,13 @@
     {
       "version": "unreleased",
       "impact": "behavior",
+      "title": "Credentials that are not strings are refused",
+      "detail": "The public boundary now refuses a credential field whose value is not a string, such as an array, an object, a number or a boolean, with a GENERIC failure `<field> must be a string`, before the credential enricher or any bank request runs. `otpCodeRetriever` must be a function (`otpCodeRetriever must be a function`). A field set to `null` or `undefined` still counts as absent. Before, such a value skipped the length caps and could reach a bank request at any size.",
+      "action": "Pass each credential as a string or leave it out, and pass `otpCodeRetriever` as a function."
+    },
+    {
+      "version": "unreleased",
+      "impact": "behavior",
       "title": "Shape callback throws and GraphQL errors omit the bank's text",
       "detail": "A shape callback that throws now fails as `shape <callback> threw: <ErrorClass>`, naming only the error class, because a parse error can quote the bank's answer. A GraphQL reply that lists errors now fails as `graphql errors [<operation>]: error message omitted`, including the login probe; the bank's first error message is kept only when the bank's transport sets `omitBankText: false`. Error types, recovery decisions and successful calls are unchanged.",
       "action": "Read `errorType` and `errorMessage`, and do not match on the bank's wording in these messages."

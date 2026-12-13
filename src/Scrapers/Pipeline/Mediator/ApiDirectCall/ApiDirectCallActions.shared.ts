@@ -109,6 +109,7 @@ export {
   COLD_FALLBACK_STALE,
   COLD_FALLBACK_WARM_FAILED,
   coldFallbackDetail,
+  OTP_CREDS_FIELD,
   PHASE_LABEL,
   safeInvoke,
 };

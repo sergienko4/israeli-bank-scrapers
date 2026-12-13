@@ -206,6 +206,78 @@ describe('validateBoundary — credential lengths', () => {
   });
 });
 
+/**
+ * A synthetic one-time-code retriever, the one credential that is a function.
+ * @returns A fixed code.
+ */
+function retrieveCode(): Promise<string> {
+  return Promise.resolve('135790');
+}
+
+/** Values that are not text; each is refused in a text field. */
+const NON_TEXT_VALUES = [
+  { label: 'an array', value: ['a'.repeat(300)] },
+  { label: 'an object', value: { nested: 'a' } },
+  { label: 'a number', value: 42 },
+  { label: 'a boolean', value: true },
+  { label: 'a function', value: retrieveCode },
+] as const;
+
+/** The two ways a JSON caller leaves an optional field empty. */
+const ABSENT_VALUES = [
+  { label: 'undefined', value: undefined },
+  { label: 'null', value: null },
+] as const;
+
+/**
+ * Build credentials for an email bank with one optional field replaced.
+ * @param extra - Optional fields to add or replace.
+ * @returns The credentials, deliberately not type-checked.
+ */
+function emailCreds(extra: Record<string, unknown>): ScraperCredentials {
+  return { email: 'e', password: 'p', phoneNumber: 'syn-phone', ...extra } as ScraperCredentials;
+}
+
+describe('validateBoundary — credential types', () => {
+  it.each(NON_TEXT_VALUES)('refuses $label in an optional text field by name', ({ value }) => {
+    const creds = emailCreds({ phoneNumber: value });
+    const result = check({}, creds);
+    expect(result).toMatchObject({
+      success: false,
+      errorType: ScraperErrorTypes.Generic,
+      errorMessage: 'phoneNumber must be a string',
+    });
+  });
+
+  it('refuses a non-text ordinary field', () => {
+    const creds = { username: ['a'], password: 'x' } as unknown as ScraperCredentials;
+    const result = check({}, creds);
+    expect(result).toMatchObject({ success: false, errorMessage: 'username must be a string' });
+  });
+
+  it.each(ABSENT_VALUES)('accepts an optional field set to $label as absent', ({ value }) => {
+    const creds = emailCreds({ otpLongTermToken: value });
+    const result = check({}, creds);
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts a function one-time-code retriever', () => {
+    const creds = emailCreds({ otpCodeRetriever: retrieveCode });
+    const result = check({}, creds);
+    expect(result.success).toBe(true);
+  });
+
+  it('refuses a one-time-code retriever that is not a function', () => {
+    const creds = emailCreds({ otpCodeRetriever: '135790' });
+    const result = check({}, creds);
+    expect(result).toMatchObject({
+      success: false,
+      errorType: ScraperErrorTypes.Generic,
+      errorMessage: 'otpCodeRetriever must be a function',
+    });
+  });
+});
+
 describe('validateBoundary — credential shape', () => {
   it('refuses a null credential bag without throwing', () => {
     const result = check({}, null as unknown as ScraperCredentials);
