@@ -93,7 +93,7 @@ function readFromPath(path: string): Procedure<string> {
     const pem = readFileSync(path, 'utf8');
     return succeed(pem);
   } catch (error) {
-    const reason = toErrorMessage(error as Error);
+    const reason = toErrorMessage(error);
     return fail(ScraperErrorTypes.Generic, `mtls override read failed: ${reason}`);
   }
 }
@@ -196,7 +196,7 @@ function certValidTo(cert: string): Procedure<Date> {
     const validTo = new Date(x509.validTo);
     return succeed(validTo);
   } catch (error) {
-    const reason = toErrorMessage(error as Error);
+    const reason = toErrorMessage(error);
     return fail(ScraperErrorTypes.Generic, `mtls cert parse failed: ${reason}`);
   }
 }

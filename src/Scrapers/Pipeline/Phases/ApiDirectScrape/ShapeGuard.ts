@@ -25,7 +25,7 @@
 
 import { ScraperErrorTypes } from '../../../Base/ErrorTypes.js';
 import { getDebug } from '../../Logging/Debug.js';
-import { errorNameOf, toError } from '../../Types/ErrorUtils.js';
+import { errorNameOf, toErrorMessage } from '../../Types/ErrorUtils.js';
 import { redactErrorMessage } from '../../Types/PiiRedactor.js';
 import type { IProcedureFailure, Procedure } from '../../Types/Procedure.js';
 import { fail, succeed } from '../../Types/Procedure.js';
@@ -36,9 +36,10 @@ const LOG = getDebug(import.meta.url);
  * Turn a caught callback throw into a typed failure naming the callback and the
  * error class, never the thrown message.
  *
- * <p>Normalising through `toError` also contains a non-`Error` throw: a
- * `Symbol` throws a second time when interpolated, which would escape the catch
- * block meant to contain it.
+ * <p>Both reads are guarded: `errorNameOf` and `toErrorMessage` take any caught
+ * value without throwing. A `Symbol` throws again when interpolated, and an
+ * `Error` can carry a `message` getter that throws; either would otherwise
+ * escape the catch block meant to contain it.
  *
  * @param name - Callback identity carried by the failure message.
  * @param error - The caught value.
@@ -46,7 +47,8 @@ const LOG = getDebug(import.meta.url);
  */
 function callbackThrew(name: string, error: unknown): IProcedureFailure {
   const errorName = errorNameOf(error);
-  const errorMessage = redactErrorMessage(toError(error).message);
+  const thrownMessage = toErrorMessage(error);
+  const errorMessage = redactErrorMessage(thrownMessage);
   LOG.debug({ shape: name, errorName, errorMessage, message: 'shape callback threw' });
   return fail(ScraperErrorTypes.Generic, `shape ${name} threw: ${errorName}`);
 }

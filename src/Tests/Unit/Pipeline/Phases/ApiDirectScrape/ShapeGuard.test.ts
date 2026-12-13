@@ -17,6 +17,7 @@ import { ScraperErrorTypes } from '../../../../../Scrapers/Base/ErrorTypes.js';
 import ScraperError from '../../../../../Scrapers/Base/ScraperError.js';
 import type { Procedure } from '../../../../../Scrapers/Pipeline/Types/Procedure.js';
 import { fail, isOk, succeed } from '../../../../../Scrapers/Pipeline/Types/Procedure.js';
+import throwingMessageError from '../../../../Helpers/ThrowingMessageError.js';
 
 /** Logger shared by the guard under test and the assertions. */
 const LOG = {
@@ -103,6 +104,18 @@ describe('shape guards keep thrown text out of failures and logs', () => {
       errorMessage: lengthOnly,
       message: 'shape callback threw',
     });
+  });
+
+  it.each(GUARD_CASES)('$guard contains an error whose message getter throws', ({ run }) => {
+    const result = run('transactions.extractPage', () => {
+      throw throwingMessageError();
+    });
+    expect(result).toMatchObject({
+      errorType: ScraperErrorTypes.Generic,
+      errorMessage: NAMED_ONLY,
+    });
+    const emptyLength: unknown = expect.objectContaining({ errorMessage: '<msg:0>' });
+    expect(LOG.debug).toHaveBeenCalledWith(emptyLength);
   });
 });
 

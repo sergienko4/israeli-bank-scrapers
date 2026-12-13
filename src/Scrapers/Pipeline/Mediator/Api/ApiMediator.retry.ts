@@ -75,7 +75,7 @@ async function safeMintOp(state: IMediatorState, mint: ResolverMint): MintProced
   try {
     return await mint(state.resolver);
   } catch (error) {
-    const message = toErrorMessage(error as Error);
+    const message = toErrorMessage(error);
     return fail(ScraperErrorTypes.Generic, `token resolver threw: ${message}`);
   }
 }

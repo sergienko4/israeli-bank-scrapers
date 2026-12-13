@@ -8,20 +8,8 @@ import type { Brand } from './Brand.js';
 /** Normalised error message — branded for Rule #15. */
 type ErrorMessageString = Brand<string, 'ErrorMessageString'>;
 
-/**
- * Safely extract a message string from an Error or a string.
- *
- * Accepts only those two types by signature. For a genuinely unknown caught
- * value use {@link toError} instead: casting `unknown` to `Error` to satisfy
- * this signature returns the value unchanged, so a thrown `Symbol` throws
- * again on interpolation and escapes the very catch block meant to contain it.
- * @param error - The caught Error or string.
- * @returns `Error.message` for Error instances, otherwise the string itself.
- */
-function toErrorMessage(error: Error | string): ErrorMessageString {
-  if (error instanceof Error) return error.message as ErrorMessageString;
-  return error as ErrorMessageString;
-}
+/** The text fields of a caught value that a catch block reads. */
+type ErrorTextField = 'message' | 'name';
 
 /**
  * Sentinel returned by {@link safeStringify} when coercion itself throws.
@@ -126,17 +114,35 @@ const LOGGABLE_ERROR_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Read a caught value's `name` without letting a getter throw.
+ * Read one text field of a caught value without letting a getter throw.
  * @param error - The unknown caught value.
- * @returns The name, or '' when it is not a readable string.
+ * @param field - The field to read.
+ * @returns The field, or '' when it is not a readable string.
  */
-function readErrorName(error: unknown): string {
+function readErrorText(error: unknown, field: ErrorTextField): string {
   try {
-    const name: unknown = toError(error).name;
-    return typeof name === 'string' ? name : '';
+    const text: unknown = toError(error)[field];
+    return typeof text === 'string' ? text : '';
   } catch {
     return '';
   }
+}
+
+/**
+ * The message of any caught value, read without throwing.
+ *
+ * A catch block that builds a failure from the value it caught must not throw
+ * while doing so. A thrown `Symbol` throws again when interpolated, and an
+ * `Error` can carry a `message` getter that throws; either would escape the
+ * very catch block meant to contain it. A string is its own message, any other
+ * non-`Error` value is stringified as {@link toError} does, and a message that
+ * is not a readable string reads as ''.
+ * @param error - The unknown caught value.
+ * @returns The message, or '' when it is not a readable string.
+ */
+function toErrorMessage(error: unknown): ErrorMessageString {
+  const message = readErrorText(error, 'message');
+  return message as ErrorMessageString;
 }
 
 /**
@@ -147,7 +153,7 @@ function readErrorName(error: unknown): string {
  * @returns A platform or library error class name, or `'Error'`.
  */
 function errorNameOf(error: unknown): string {
-  const name = readErrorName(error);
+  const name = readErrorText(error, 'name');
   if (LOGGABLE_ERROR_NAMES.has(name)) return name;
   return 'Error';
 }

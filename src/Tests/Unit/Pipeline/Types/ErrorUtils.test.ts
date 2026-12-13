@@ -10,6 +10,7 @@ import {
   toErrorMessage,
 } from '../../../../Scrapers/Pipeline/Types/ErrorUtils.js';
 import foreignRealmError from '../../../Helpers/ForeignRealmError.js';
+import throwingMessageError from '../../../Helpers/ThrowingMessageError.js';
 
 const UNREPRESENTABLE_ERROR = '[unrepresentable error value]';
 
@@ -29,6 +30,35 @@ class FixtureBoomError extends Error {
     super(message);
     this.name = 'FixtureBoomError';
   }
+}
+
+/**
+ * An error whose `message` property is the given value.
+ * @param message - Value of `message`.
+ * @returns The error.
+ */
+function messageError(message: unknown): Error {
+  const error = new FixtureBoomError('syn-message-5521');
+  return Object.defineProperty(error, 'message', { value: message });
+}
+
+/**
+ * A value whose prototype lookup throws, so even `instanceof Error` throws.
+ * @returns The proxy.
+ */
+function prototypeTrapProxy(): object {
+  return new Proxy(
+    {},
+    {
+      /**
+       * Refuse to reveal the prototype.
+       * @returns Never.
+       */
+      getPrototypeOf(): never {
+        throw new FixtureBoomError('syn-prototype-trap');
+      },
+    },
+  );
 }
 
 describe('toErrorMessage', () => {
@@ -58,6 +88,17 @@ describe('toErrorMessage', () => {
     const err = new TypeError('bad type');
     const msg = toErrorMessage(err);
     expect(msg).toBe('bad type');
+  });
+
+  it.each([
+    ['a message getter that throws', throwingMessageError(), ''],
+    ['a message that is no string', messageError(42), ''],
+    ['a value whose prototype lookup throws', prototypeTrapProxy(), ''],
+    ['a thrown Symbol', Symbol('syn-5521'), 'Symbol(syn-5521)'],
+    ['a foreign-realm Error', foreignRealmError('syn-realm-5521'), 'syn-realm-5521'],
+  ])('%s → read without throwing', (_label, error, expected) => {
+    const msg = toErrorMessage(error);
+    expect(msg).toBe(expected);
   });
 });
 
