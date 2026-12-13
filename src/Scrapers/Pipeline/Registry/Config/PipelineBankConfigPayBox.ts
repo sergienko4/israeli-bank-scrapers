@@ -19,6 +19,8 @@
  *   - deviceId16Hex — sha256(creds.phoneNumber).slice(0,16). Stable
  *     across runs so the warm-start path works without callers
  *     persisting the value (server has bound the JWT to pl.uuid).
+ *   - pbSession — a fresh UUID per run, sent as the `pbsession` header
+ *     on every login step (see `PipelineBankConfigPayBoxSteps.ts`).
  *
  * Derived carry:
  *   - otpKey = (deviceId16Hex + '|' + PIN_SUFFIX).slice(0,32). Used
@@ -34,8 +36,6 @@
  * PipelineBankConfigPayBox*.ts is the entire bank surface for login.
  */
 
-import { randomUUID } from 'node:crypto';
-
 import type { IApiDirectCallConfig } from '../../Mediator/ApiDirectCall/ConfigContracts/index.js';
 import { PAYBOX_LOGIN_SIGNER, PAYBOX_SECRETS } from './PipelineBankConfigPayBoxCrypto.js';
 import {
@@ -45,18 +45,6 @@ import {
 } from './PipelineBankConfigPayBoxSteps.js';
 
 /**
- * Per-process session UUID echoed in the `pbsession` header on every
- * PayBox call. The real Android app generates this UUID once per
- * install / session and re-sends it on every call (validated against
- *  flow [00]
- * → [06], same value across all calls in the captured session). PayBox
- * appears to use it for server-side session correlation rather than
- * auth; one UUID per Node process is the closest analog and works for
- * single-scrape lifetimes.
- */
-const PAYBOX_PB_SESSION = randomUUID();
-
-/**
  * Static request headers every PayBox call carries — values lifted from
  * the real Android-app mitm capture
  * (,
@@ -64,7 +52,8 @@ const PAYBOX_PB_SESSION = randomUUID();
  * load-bearing — the app's server rejects requests that omit
  * `pbsession` / `x-dynatrace` / `access-control-allow-origin` /
  * `pb-rt-bucket` with a `{code, name, message, explanation}` error
- * envelope even when the body cryptography is correct.
+ * envelope even when the body cryptography is correct. `pbsession` is
+ * per run, so each login step adds it from carry instead of this map.
  *
  * - `access-control-allow-origin` is unusual as a REQUEST header but
  *   the real app emits it (recon §1.1: "client sends this header — yes
@@ -83,7 +72,6 @@ const PAYBOX_STATIC_HEADERS: Readonly<Record<string, string>> = Object.freeze({
   'Accept-Encoding': 'gzip',
   'access-control-allow-origin': 'https://apipin.payboxapp.com/api/2.0/',
   'pb-rt-bucket': '0',
-  pbsession: PAYBOX_PB_SESSION,
   'x-dynatrace': 'MT_3_1_1330423967_1-0_e342ec24-101d-44ae-a530-a6f38c018350_14_163_41',
 });
 
@@ -161,6 +149,8 @@ const PAYBOX_API_DIRECT_CALL: IApiDirectCallConfig = {
         optional: true,
       },
     },
+    // One session id per run: never shared with another run in this process.
+    { field: 'pbSession', bootstrap: { kind: 'random-uuid' }, alwaysBootstrap: true },
   ],
   derivedCarry: [
     {

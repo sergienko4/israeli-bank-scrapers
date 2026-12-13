@@ -89,12 +89,22 @@ const PHONE_NUMBER_REF = 'creds.phoneNumber' as const;
 const ACCESS_TOKEN_POINTER = '/content/access_token' as const;
 
 /**
+ * Session header every login step sends. The Android app keeps one session
+ * UUID and re-sends it on every call of a session (the captured session
+ * shows the same value on every call). Each run draws its own UUID into
+ * `carry.pbSession` at flow init, so all steps of a run share one value and
+ * runs in one process never share it.
+ */
+const SESSION_HEADERS = { pbsession: { $ref: 'carry.pbSession' as const } } as const;
+
+/**
  * Step 1: POST /phoneValidate — triggers SMS, returns access_token1.
  * Class-z body (flat iv+signature at root).
  */
 const PHONE_VALIDATE_STEP: IStepConfig = {
   name: 'bind',
   urlTag: 'identity.phoneValidate',
+  headers: SESSION_HEADERS,
   body: {
     shape: {
       iv: { $ref: IV_HEX_REF },
@@ -119,6 +129,7 @@ const PHONE_VALIDATE_STEP: IStepConfig = {
 const PIN_VALIDATION_STEP: IStepConfig = {
   name: 'assertPassword',
   urlTag: 'identity.pinValidation',
+  headers: SESSION_HEADERS,
   body: {
     shape: {
       iv: { $ref: IV_HEX_REF },
@@ -145,6 +156,7 @@ const PIN_VALIDATION_STEP: IStepConfig = {
 const LOGIN_BY_SMS_STEP: IStepConfig = {
   name: 'assertOtp',
   urlTag: 'identity.loginBySms',
+  headers: SESSION_HEADERS,
   body: {
     shape: {
       iv: { $ref: IV_HEX_REF },
