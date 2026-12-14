@@ -5,6 +5,17 @@
  * suite that drives its pure core needs this to type its assertions.
  */
 
+/** What a run does with its key. */
+export type KeyVerdict = 'scan' | 'skip' | 'missing' | 'mismatch';
+
+/** The denylist file, parsed. */
+export interface Denylist {
+  /** The key-check line's digest, or `''` when the list has none. */
+  readonly keyCheck: string;
+  /** Keyed digests of the listed values. */
+  readonly digests: ReadonlySet<string>;
+}
+
 /**
  * The `git` arguments for the additions to scan.
  *
@@ -15,10 +26,66 @@
 export function diffArgs(baseSha: string): readonly string[] | null;
 
 /**
- * Files whose added lines carry a value from the denylist.
+ * A value's list entry: HMAC-SHA256 under the key over the value's sha256 hex.
  *
- * @param deny - sha256 hex digests of known real values.
+ * @param key - The denylist key.
+ * @param value - The value to list or look up.
+ * @returns The hex digest.
+ */
+export function listedDigest(key: string, value: string): string;
+
+/**
+ * The digest the list's key-check line carries for a key.
+ *
+ * @param key - The denylist key.
+ * @returns The hex digest.
+ */
+export function keyCheckDigest(key: string): string;
+
+/**
+ * Splits the denylist file into its key-check digest and its entries.
+ *
+ * @param raw - The file's text.
+ * @returns The parsed list; comments, labels and blank lines are dropped.
+ */
+export function parseDenylist(raw: string): Denylist;
+
+/**
+ * The key from `PII_DENYLIST_KEY`, else from the key file.
+ *
+ * @param env - The environment to read.
+ * @param keyFile - The key file; defaults to the one under `~/.config`.
+ * @returns The trimmed key, or `''` when neither holds one.
+ */
+export function loadKey(
+  env: Readonly<Record<string, string | undefined>>,
+  keyFile?: string,
+): string;
+
+/**
+ * What a run does with its key.
+ *
+ * @param key - The loaded key, or `''`.
+ * @param keyCheck - The list's key-check digest.
+ * @param required - Whether a missing key fails the run.
+ * @returns `'scan'`, `'skip'`, or `'missing'` / `'mismatch'`, which fail.
+ */
+export function keyVerdict(key: string, keyCheck: string, required: boolean): KeyVerdict;
+
+/**
+ * A predicate telling whether a token is on the list.
+ *
+ * @param key - The key the list was made with.
+ * @param digests - The list's keyed digests.
+ * @returns The predicate.
+ */
+export function listMatcher(key: string, digests: ReadonlySet<string>): (token: string) => boolean;
+
+/**
+ * Files whose added lines carry a listed value.
+ *
+ * @param isListed - Tells whether a token is on the list.
  * @param diff - Unified diff text, `--unified=0`.
  * @returns Offending file paths, each once.
  */
-export function findOffendingFiles(deny: ReadonlySet<string>, diff: string): string[];
+export function findOffendingFiles(isListed: (token: string) => boolean, diff: string): string[];

@@ -8,6 +8,16 @@ set -o pipefail
 LOG_FILE=".pre-commit-output.log"
 : > "$LOG_FILE"
 
+# The PII denylist holds keyed digests. With no key the scan can only skip,
+# and a skip must not show, or be cached, as a pass. The script's loadKey is
+# the one place that knows where a key lives. Only its exit 3 means no key:
+# any other failure runs the gate, which then fails where it can be seen.
+pii_key_missing() {
+    node -e "process.exit(require('./scripts/check-staged-pii.cjs').loadKey(process.env) ? 0 : 3)" >>"$LOG_FILE" 2>&1
+    [ $? -eq 3 ]
+}
+PII_KEY_HINT="no key in PII_DENYLIST_KEY or ~/.config/israeli-bank-scrapers/pii-denylist.key"
+
 # ── Skip for non-code changes ─────────────────────────────────────────
 STAGED_FILES=$(git diff --cached --name-only)
 CODE_FILES=$(echo "$STAGED_FILES" | grep -v -E '^\.(github|husky)/|^(README|CHANGELOG|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT|CLEAN_CODE|LICENSE)' | grep -v -E '\.(md|json|yml|yaml)$' | grep -v -E '^(tasks/|\.)' || true)
@@ -199,7 +209,11 @@ bg_gate "cycles" "yes" npm run lint:cycles
 # a staged scan into a branch-wide one. plan-refs is not cached: the staged
 # additions depend on HEAD as well as on the staged tree.
 bg_gate "fixtures-pii" "yes" npm run lint:fixtures-pii
-bg_gate "pii-staged" "yes" env BASE_SHA= npm run lint:pii-staged
+if pii_key_missing; then
+    log "  ⚠️  pii-staged skipped — $PII_KEY_HINT"
+else
+    bg_gate "pii-staged" "yes" env BASE_SHA= npm run lint:pii-staged
+fi
 bg_gate "plan-refs" "no" env BASE_SHA= npm run lint:plan-refs
 
 wait_all

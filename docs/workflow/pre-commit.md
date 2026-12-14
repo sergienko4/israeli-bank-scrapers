@@ -43,8 +43,8 @@ run sees.
 
 ## What runs only in CI
 
-Every gate below runs in the `Static checks` or `Package & E2E factory` job of
-[`pr.yml`](ci.md) on every pull request it can affect.
+Every gate below runs in the [`pr.yml`](ci.md) job named beside it, on every
+pull request it can affect.
 `HookGatesInCi.test.ts` also fails if a gate left in the hook has no CI step.
 
 | Gate | CI step |
@@ -52,7 +52,7 @@ Every gate below runs in the `Static checks` or `Package & E2E factory` job of
 | Full ESLint over `src`, Prettier check, both type checks | `Static checks` |
 | Restricted-syntax guardrails, architectural canaries, guideline coverage | `Static checks` |
 | Dead code, test duplication, Jest scopes, CodeRabbit filters, Node support | `Static checks` |
-| PII on the pull request's additions (`lint:pii-staged` with `BASE_SHA`) | `Static checks` |
+| PII on the pull request's additions (`lint:pii-staged` with `BASE_SHA`) | `PII denylist scan` |
 | npm audit, docs coverage, docs staleness, docs strict build, links | `Static checks` |
 | `tsup` build, public API surface, package exports | `Package & E2E factory` |
 | Unit, policy, mocked E2E and coverage suites | `Unit tests`, `E2E mocked` |
@@ -93,7 +93,9 @@ The summary at the end names every failing gate. Detail logs are written to
     - a client IP, plain or embedded in a bot-manager token
 - It reports at most 15 CRITICAL or HIGH hits per fixture, and counts any further hits.
 - Each hit shows only its rule, severity, line:column and match length, never the matched text, because the hook keeps its output in `.pre-commit-output.log`.
-- `pii-staged` fails when any staged file re-adds a known scrubbed value from the hashed denylist. In CI the same script scans the pull request's additions.
+- `pii-staged` fails when any staged file re-adds a known scrubbed value. The list, `scripts/pii-denylist.hmac-sha256`, holds keyed HMAC-SHA256 digests, so nobody can test guesses against it without the key.
+- The key comes from `PII_DENYLIST_KEY` or `~/.config/israeli-bank-scrapers/pii-denylist.key`. With neither, the hook prints a ⚠️ line and skips the gate rather than reporting a pass. A key that does not match the list's `key-check:` line fails the gate.
+- In CI the `PII denylist scan` job runs the same script over the pull request's additions, with the key from the `pii-denylist` environment. A missing key fails it on a pull request from this repository; a Dependabot pull request gets no secret, so there it warns and skips.
 
 ## Skipping the hook (don't)
 

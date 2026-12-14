@@ -3,13 +3,13 @@
 /**
  * Pre-commit guard — blocks staged content that re-introduces known real
  * account / card / API-key values that were scrubbed from git history
- * (PR #404 follow-up). The values live ONLY as sha256 hashes in
- * scripts/pii-denylist.sha256, so they are never re-committed in plaintext.
+ * (PR #404 follow-up). The values are never committed in plaintext:
+ * scripts/pii-denylist.hmac-sha256 holds only keyed digests of them.
  *
  * Complements scripts/audit-fixtures-pii.cjs (which scans committed HTML/JSON
  * fixtures with regex patterns). This guard closes the gap that let real card
  * and account values into *.test.ts files: it scans the STAGED diff across
- * ALL file types and matches exact known values by hash.
+ * ALL file types and matches exact known values by digest.
  *
  * Token extraction is deliberately narrow to avoid false positives on
  * coincidental numbers:
@@ -19,8 +19,18 @@
  *   - long alphanumeric tokens of length >= 20            (API keys)
  * A bare 4-digit number is NOT checked, so ordinary constants never trip it.
  *
- * Exit 1 (blocks the commit) when any staged addition matches. Prints the
- * offending file(s) only — never the value.
+ * The digests are keyed because a plain hash of a short value, such as a
+ * 4-digit card suffix, is reversed by hashing every candidate. Each entry is
+ * HMAC-SHA256 under the secret PII_DENYLIST_KEY over the value's sha256 hex
+ * digest. The key is read from that variable, else from
+ * ~/.config/israeli-bank-scrapers/pii-denylist.key. Without one the scan is
+ * skipped with a warning, unless PII_DENYLIST_KEY_REQUIRED=true (CI on a
+ * same-repo pull request), which fails instead. The list's key-check line
+ * makes a wrong key fail rather than pass every scan.
+ *
+ * Exit 1 (blocks the commit) when any staged addition matches; exit 2 when
+ * the scan cannot run as asked. Prints the offending file(s) only — never a
+ * value or the key.
  *
  * With `BASE_SHA` set it scans the pull request's additions instead
  * (`git diff BASE_SHA...HEAD`), which is how CI runs it: the hook only sees
@@ -28,23 +38,64 @@
  * look before it can merge.
  */
 const { execFileSync } = require('node:child_process');
-const { createHash } = require('node:crypto');
+const { createHash, createHmac } = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
-const DENYLIST_FILE = path.join(__dirname, 'pii-denylist.sha256');
-
-/** Load the sha256 denylist (ignores comments / blank lines). */
-function loadDenylist() {
-  const raw = fs.readFileSync(DENYLIST_FILE, 'utf8');
-  const hashes = raw
-    .split('\n')
-    .map((line) => line.split('#')[0].trim())
-    .filter((line) => line.length === 64);
-  return new Set(hashes);
-}
+const DENYLIST_NAME = 'pii-denylist.hmac-sha256';
+const DENYLIST_FILE = path.join(__dirname, DENYLIST_NAME);
+const KEY_FILE = path.join(os.homedir(), '.config', 'israeli-bank-scrapers', 'pii-denylist.key');
+/** The key file as messages show it, without the user's home path. */
+const KEY_FILE_SHOWN = '~/.config/israeli-bank-scrapers/pii-denylist.key';
+const KEY_CHECK_PREFIX = 'key-check:';
+/** The fixed phrase whose digest, on the key-check line, proves the key. */
+const KEY_CHECK_PHRASE = 'pii-denylist key check';
+const DIGEST = /^[0-9a-f]{64}$/;
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+
+/** The list entry for a value: HMAC-SHA256 under the key over its sha256 hex. */
+function listedDigest(key, value) {
+  return createHmac('sha256', key).update(sha256(value)).digest('hex');
+}
+
+/** The digest the key-check line carries for a key. */
+const keyCheckDigest = (key) => listedDigest(key, KEY_CHECK_PHRASE);
+
+/** The list's key-check digest and entries; comments and labels are dropped. */
+function parseDenylist(raw) {
+  const lines = raw.split('\n').map((line) => line.split('#')[0].trim());
+  const check = lines.find((line) => line.startsWith(KEY_CHECK_PREFIX)) ?? KEY_CHECK_PREFIX;
+  const digests = lines.filter((line) => DIGEST.test(line));
+  return { keyCheck: check.slice(KEY_CHECK_PREFIX.length).trim(), digests: new Set(digests) };
+}
+
+/** The key from PII_DENYLIST_KEY, else from the key file, else ''. */
+function loadKey(env, keyFile = KEY_FILE) {
+  const fromEnv = (env.PII_DENYLIST_KEY ?? '').trim();
+  if (fromEnv || !fs.existsSync(keyFile)) return fromEnv;
+  return fs.readFileSync(keyFile, 'utf8').trim();
+}
+
+/** What a run does with its key: 'scan', 'skip', 'missing' or 'mismatch'. */
+function keyVerdict(key, keyCheck, required) {
+  if (!key) return required ? 'missing' : 'skip';
+  return keyCheckDigest(key) === keyCheck ? 'scan' : 'mismatch';
+}
+
+/**
+ * Whether a token is on the list, under the key the list was made with. Each
+ * lookup costs an HMAC and a diff repeats most of its tokens, so the answers
+ * are kept for the run.
+ */
+function listMatcher(key, digests) {
+  const seen = new Map();
+  return (token) => {
+    if (!seen.has(token)) seen.set(token, digests.has(listedDigest(key, token)));
+    return seen.get(token);
+  };
+}
 
 const QUOTED = /'([^']{3,})'|"([^"]{3,})"/g;
 const BARE_NUMBER = /\b(\d{6,})\b/g;
@@ -74,31 +125,52 @@ function diffArgs(baseSha) {
   return ['diff', '--unified=0', `${baseSha}...HEAD`];
 }
 
-/** Return the set of file paths whose added lines carry a denylisted value. */
-function findOffendingFiles(deny, diff) {
+/** Return the set of file paths whose added lines carry a listed value. */
+function findOffendingFiles(isListed, diff) {
   const offending = new Set();
   let file = '';
   for (const line of diff.split('\n')) {
     if (line.startsWith('+++ b/')) file = line.slice(6);
     else if (line.startsWith('+') && !line.startsWith('+++')) {
-      for (const token of candidateTokens(line.slice(1))) {
-        if (deny.has(sha256(token))) offending.add(file);
-      }
+      if (candidateTokens(line.slice(1)).some(isListed)) offending.add(file);
     }
   }
   return [...offending];
 }
 
+/** Stop with exit 2: the scan cannot run as asked. Never prints the key. */
+function refuse(reason) {
+  console.error(`🛑 PII guard: ${reason}`);
+  process.exit(2);
+}
+
+/** A warning that CI shows as an annotation on the run. */
+function warn(message) {
+  const prefix = process.env.GITHUB_ACTIONS === 'true' ? '::warning::' : '⚠️  ';
+  console.log(`${prefix}${message}`);
+}
+
+/** What each key verdict does before the scan; 'scan' carries on. */
+const BEFORE_SCAN = {
+  scan: () => {},
+  skip: () => {
+    warn(`pii-denylist: skipped — no key in PII_DENYLIST_KEY or ${KEY_FILE_SHOWN}.`);
+    process.exit(0);
+  },
+  missing: () => refuse('PII_DENYLIST_KEY is not set, and this run requires it.'),
+  mismatch: () => refuse(`the key does not match the key-check line of ${DENYLIST_NAME}.`),
+};
+
 function main() {
   const baseSha = process.env.BASE_SHA ?? '';
   const args = diffArgs(baseSha);
-  if (args === null) {
-    console.error('🛑 PII guard: BASE_SHA is not a commit id.');
-    process.exit(2);
-  }
+  if (args === null) refuse('BASE_SHA is not a commit id.');
+  const list = parseDenylist(fs.readFileSync(DENYLIST_FILE, 'utf8'));
+  const key = loadKey(process.env);
+  BEFORE_SCAN[keyVerdict(key, list.keyCheck, process.env.PII_DENYLIST_KEY_REQUIRED === 'true')]();
   const scope = baseSha ? `changes since ${baseSha}` : 'staged changes';
   const diff = execFileSync('git', args, { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
-  const offending = findOffendingFiles(loadDenylist(), diff);
+  const offending = findOffendingFiles(listMatcher(key, list.digests), diff);
   if (offending.length === 0) {
     console.log(`✅ pii-denylist: no known real values in ${scope}.`);
     return;
@@ -111,11 +183,20 @@ function main() {
   console.error(
     '\nUse the normalized fake values (accounts 1000xx, cards 1111/2222/…,\n' +
       'API keys AIzaSy.EXAMPLE.REDACTED.FIXTURE). The real values were scrubbed\n' +
-      'from history in PR #404 — see scripts/pii-denylist.sha256.\n',
+      `from history in PR #404 — see scripts/${DENYLIST_NAME}.\n`,
   );
   process.exit(1);
 }
 
-module.exports = { diffArgs, findOffendingFiles };
+module.exports = {
+  diffArgs,
+  findOffendingFiles,
+  keyCheckDigest,
+  keyVerdict,
+  listedDigest,
+  listMatcher,
+  loadKey,
+  parseDenylist,
+};
 
 if (require.main === module) main();

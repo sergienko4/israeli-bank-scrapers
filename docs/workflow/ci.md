@@ -119,20 +119,21 @@ unfinished step's `if`, and a step that names no status function means
 
 ## A push stays under the job limit
 
-BLUF: one push to a PR needs at most 14 runners at once before `Validate`
-(15 on an open event) and 17 after it. The account runs at most 20 jobs at
+BLUF: one push to a PR needs at most 15 runners at once before `Validate`
+(16 on an open event) and 17 after it. The account runs at most 20 jobs at
 once. After `Validate`, the count also rests on measured timing (below).
 `PushConcurrencyBound.test.ts` pins the count, so a PR that adds a job, a
 matrix leg or a PR-triggered workflow has to update it.
 
-- **`pr.yml`.** Once `Detect changes` ends, it starts 8 runners: Static
-  checks, the bash 3.2 (macOS) check, 3 Unit tests legs, Package & E2E
-  factory, E2E mocked and Dependency Review. `SonarCloud Scan` waits for all 3 Unit
-  tests legs, so it never adds to the peak.
+- **`pr.yml`.** Once `Detect changes` ends, it starts 9 runners: Static
+  checks, the PII denylist scan, the bash 3.2 (macOS) check, 3 Unit tests
+  legs, Package & E2E factory, E2E mocked and Dependency Review.
+  `SonarCloud Scan` waits for all 3 Unit tests legs, so it never adds to the
+  peak.
 - **Other workflows.** A push also starts CodeQL, Validate PR Title, PR Body
   Compliance and the Workflow Security Scan, one runner each. CodeQL runs one
   analysis job. GitHub adds 2 runs of its own: Copilot Code Review and GitHub
-  Advanced Security's Code scanning AI findings. 8 + 4 + 2 = 14.
+  Advanced Security's Code scanning AI findings. 9 + 4 + 2 = 15.
 - **Open events.** Dependabot Auto-Merge (`opened`) or Block Fork PRs
   (`opened`, `reopened`) adds 1 job; Dependabot's PRs never come from a
   fork, so both never run on one PR. `cache-cleanup.yml` runs only on
@@ -208,6 +209,9 @@ passes it and the local composites it calls.
 - **npm cache.** SonarCloud (in `pr.yml` and `sonarcloud.yml`) and the five
   E2E-real groups call `setup-node-deps` with `cache: 'false'`, so `npm ci`
   runs without the npm cache there. Jobs without secrets keep it.
+- **No install.** The `PII denylist scan` reads `PII_DENYLIST_KEY` and
+  installs nothing: it checks out, sets up Node without a cache and runs one
+  dependency-free script.
 - **Warm tokens.** Group C (OneZero, Pepper, PayBox) keeps each bank's
   long-term OTP token as GPG ciphertext in a `tokens-<Bank>-` cache, so most
   runs skip the SMS OTP. The `E2E Real C — token hand-off` job restores the
@@ -253,6 +257,9 @@ pins each leg to its gate's environment.
 - **CI tokens stay in the repository.** `GITHUB_TOKEN`, SonarCloud's
   `SONAR_*`, read on every PR, and release-please's `RELEASE_TOKEN`, read on
   `main`, need no approval by design.
+- **The PII denylist key** lives in `pii-denylist`, an environment without
+  reviewers: the `PII denylist scan` job runs on every PR, and only a job
+  that names the environment can read `PII_DENYLIST_KEY`.
 - **Owner setup.** In each of `e2e-real-group-a` … `e2e-real-group-e`, add
   required reviewers and store the group's secrets: its banks' credentials,
   `TOKEN_CACHE_KEY` in C, and a copy of each shared one — `OCI_DIAG_PAR_URL`

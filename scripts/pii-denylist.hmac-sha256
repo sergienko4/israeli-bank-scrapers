@@ -1,0 +1,34 @@
+# PII denylist — keyed digests of real account / card / API-key values
+# scrubbed from git history (PR #404 follow-up). check-staged-pii.cjs
+# blocks any addition that carries one of them.
+#
+# A plain hash of a short value, such as a 4-digit card suffix, is
+# reversed by hashing every candidate, so each entry is HMAC-SHA256 under
+# the secret PII_DENYLIST_KEY over the value's sha256 hex digest. The
+# key-check line is the digest of a fixed phrase: a wrong key fails it
+# instead of passing every scan.
+#
+# To add a value, keep it out of shell and REPL history:
+#   NODE_REPL_HISTORY= node
+#   > const pii = require('./scripts/check-staged-pii.cjs')
+#   > pii.listedDigest(pii.loadKey(process.env), '<value>')
+# Format: <digest>  # <generic-label>
+
+key-check: 13bdbae427cb38cc546f5c4562e7d0cfa289c53a6479dc546e5325c730e36e4c
+5f17a46781288e7bcac15d7926e272782381c859a9aef98ad8831c7753a4548a  # account-a
+e8bc237230bba48c9bbf17ee52c31712cf6b3e96b60ba237008a89118a3f88de  # account-b
+0a40ee051df499cd5a255c9f02255a5a6f0d68009f1a4210054b7201974b0398  # account-c
+d6d7539e347ec65960f4ca2eda41fb42acd9115612165d604e6fab4a375ec69a  # account-d
+0777445727e4e857e13428ca76a0719163be8eb53b7d5daad4ba1848cac83c32  # account-e
+28cf4d500c13b3990a433caa4568fba87441393a84c640a7bd6990c6b4debc58  # account-f
+f9c03ba7a0c390bba9f2be15a9e78f69c13578978f24c2eedeebd4519aa007a4  # account-composite
+d96e8bab3cc14ac59f4560a8d843c705d32db2fc67b752c7c814ad6a56dfbe67  # branch
+c34b6721145b8b718f8deb42ff8bca1ee4587d70674059179f3e17f58808ecab  # card-a
+3c90229c3e1f24e5ef723960ff27200bf0ca395dfbcf40dad6c0c4d89cda7cd7  # card-b
+8ecef2da48d5176535b42072ee9bdb764524ea1855bd703c46da085affdf40a6  # card-c
+1c01deeda0c1f1787394e8a074751b8271016a8ec4889d92d8a55b36a814b0aa  # card-d
+38695b9c9927f21a502ac11b26fea187538b1714d823ff1af31966e0e667e527  # card-e
+0807a4af1495f0ec55fa6dc3f549a8cdb8095f37c77d34efc263e469ef251160  # card-f
+2308f8aad72b4711184233eed5b08c4c6c6afdb9cb7e9d26952d2854042e3d20  # card-g
+a5e8ed795a883d7ef85334aad37ae27adcec27a43f2d24bd84493a6d04449c0b  # card-h
+a2939e7bc7f3cfd8be4582090c7ef3a12b800fba4650ca05fab853d8e8e70f1a  # gmaps-api-key

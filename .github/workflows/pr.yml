@@ -609,13 +609,6 @@ jobs:
       - name: Fixture PII
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: npm run lint:fixtures-pii
-      # The hook scans the staged index; this scans the PR's additions, so a
-      # commit made with the hook skipped is still checked. Bot PRs included.
-      - name: Added lines carry no known real PII value
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (github.event_name == 'pull_request') }}
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: npm run lint:pii-staged
       # Runs on every PR: adding a file under a path some filter already
       # reaches can trip it without touching `.coderabbit.yaml`.
       - name: CodeRabbit filters skip only generated output
@@ -627,6 +620,52 @@ jobs:
 
       - name: Wait for the background gates
         wait-all:
+
+  # ──────────────────────────────────────────────────────────────
+  # The PR's additions against the PII denylist.
+  #
+  # The hook scans the staged index; this scans the PR's additions, so
+  # a commit made with the hook skipped is still checked. The list holds
+  # keyed digests, so the job reads PII_DENYLIST_KEY. A job that reads a
+  # secret restores no cache and names an environment
+  # (SecretJobCacheGate, SecretJobEnvironmentGate), which is why this is
+  # not a step of `Static checks`: that job restores the npm and pip
+  # caches. It installs nothing; the scan needs only git and Node.
+  #
+  # A fork or Dependabot PR gets no secret, so the scan warns and skips
+  # there. On any other PR a missing or wrong key fails the job.
+  #
+  # Required repo setup: the `pii-denylist` environment, without
+  # reviewers, holding the PII_DENYLIST_KEY secret.
+  # ──────────────────────────────────────────────────────────────
+  pii-scan:
+    name: PII denylist scan
+    needs: changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: pii-denylist
+      deployment: false
+    timeout-minutes: 5
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Added lines carry no known real PII value
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PII_DENYLIST_KEY: ${{ secrets.PII_DENYLIST_KEY }}
+          PII_DENYLIST_KEY_REQUIRED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
+        run: npm run lint:pii-staged
 
   # ──────────────────────────────────────────────────────────────
   # The gate scripts' bash-3.2 claim, actually exercised.
@@ -1111,6 +1150,7 @@ jobs:
     needs:
       - changes
       - static-checks
+      - pii-scan
       - portability-macos
       - unit-tests
       - package-factory

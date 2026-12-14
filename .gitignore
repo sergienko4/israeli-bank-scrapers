@@ -169,7 +169,7 @@ scripts/**
 # `allowJs: false`, so the `.ts` test cannot import the `.mjs` untyped).
 !scripts/filter-scorecard-sarif.mjs
 !scripts/filter-scorecard-sarif.d.mts
-!scripts/pii-denylist.sha256
+!scripts/pii-denylist.hmac-sha256
 !scripts/sweep-fixtures-pii.ts
 # Run by the release workflow to append the Upgrading section to the
 # GitHub release body.
