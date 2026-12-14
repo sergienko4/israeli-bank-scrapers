@@ -15,6 +15,7 @@ import type {
 import { BALANCE_UNKNOWN } from '../../../Phases/ApiDirectScrape/IApiDirectScrapeShape.js';
 import type { Brand } from '../../../Types/Brand.js';
 import type { IActionContext } from '../../../Types/PipelineContext.js';
+import createRunSlot, { type IRunSlot } from '../../../Types/RunSlot.js';
 import type { IPepperCreds } from '../PepperCreds.js';
 
 /** Pepper user id (phone without country code) — branded for Rule #15. */
@@ -34,8 +35,8 @@ import { txnsExtractPage, txnsVars } from './PepperShapeTxns.js';
 /** Pepper Android client version header (from APK manifest). */
 const APP_VERSION = '11.5.1-202603051858';
 
-/** Stable per-install client id — generated once per process. */
-const PEPPER_CLIENT_ID = randomUUID();
+/** The client id each run sends as `x-pepper-id`. */
+const PEPPER_ID: IRunSlot<string> = createRunSlot();
 
 /** Israeli country-code prefix carried by the international-flat form. */
 const IL_COUNTRY_CODE = '972';
@@ -66,15 +67,30 @@ function userIdOf(ctx: IActionContext): PepperUserId {
 }
 
 /**
+ * The current run's x-pepper-id: drawn once and sent on every call of the run,
+ * so runs in one process (any user, concurrent or later) are never linked by
+ * a shared id. Outside a run each call draws its own.
+ * @returns The run's client id.
+ */
+function pepperIdOfRun(): string {
+  const held = PEPPER_ID.read();
+  if (held !== false) return held;
+  const drawn = randomUUID();
+  PEPPER_ID.write(drawn);
+  return drawn;
+}
+
+/**
  * Build the per-call GraphQL header set for a given queryname.
- * x-transaction-id is fresh per call; x-pepper-id + x-user-id stable.
+ * x-transaction-id is fresh per call, x-pepper-id fixed for the run, and
+ * x-user-id follows the credentials.
  * @param queryname - GraphQL operation name.
  * @returns Function that produces the header map at call time.
  */
 function dynamicHeaders(queryname: string): (ctx: IActionContext) => HeaderMap {
   return (ctx): HeaderMap => ({
     queryname,
-    'x-pepper-id': PEPPER_CLIENT_ID,
+    'x-pepper-id': pepperIdOfRun(),
     'x-user-id': userIdOf(ctx),
     appversion: APP_VERSION,
     'x-transaction-id': randomUUID(),

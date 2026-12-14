@@ -184,6 +184,10 @@ PEPPER_PERSISTENT_AUTH=1 npm test -- --testPathPatterns=E2eReal/PepperDurable.e2
   requires a `queryname` request header matching the operation name, supplied
   by the scrape shape as `extraHeaders`.
 - Pepper is on the transport-mediator path — its `PipelineDescriptor` is composed via the fluent `PipelineBuilder` rather than the declarative literal style.
+- Every scrape call sends a fresh `x-transaction-id` and an `x-pepper-id` client
+  id drawn once per run: all calls of one run share it, and every other run
+  (overlapping or later) draws its own. The login does not send it, so durable
+  auth does not depend on it.
 - Only **current accounts** are scrapeable; every other product the profile holds is skipped at discovery (see below).
 
 ## Unsupported account products
