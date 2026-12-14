@@ -19,6 +19,10 @@
  *   - long alphanumeric tokens of length >= 20            (API keys)
  * A bare 4-digit number is NOT checked, so ordinary constants never trip it.
  *
+ * The path of every added, copied or renamed file is checked as well: each
+ * run of 4 or more digits in it, word-joined or not (card1234.json), since a
+ * fixture's name can carry the card it was captured from.
+ *
  * The digests are keyed because a plain hash of a short value, such as a
  * 4-digit card suffix, is reversed by hashing every candidate. Each entry is
  * HMAC-SHA256 under the secret PII_DENYLIST_KEY over the value's sha256 hex
@@ -29,8 +33,8 @@
  * makes a wrong key fail rather than pass every scan.
  *
  * Exit 1 (blocks the commit) when any staged addition matches; exit 2 when
- * the scan cannot run as asked. Prints the offending file(s) only — never a
- * value or the key.
+ * the scan cannot run as asked. Prints the offending file(s) only, with every
+ * listed digit run in a path masked — never a value or the key.
  *
  * With `BASE_SHA` set it scans the pull request's additions instead
  * (`git diff BASE_SHA...HEAD`), which is how CI runs it: the hook only sees
@@ -115,14 +119,18 @@ function candidateTokens(line) {
 /** A full or abbreviated commit id; anything else is refused, never passed to git. */
 const COMMIT_ID = /^[0-9a-f]{7,40}$/i;
 
+/** `git diff` options listing the paths the additions add, copy or rename. */
+const PATH_OPTIONS = ['--name-only', '-z', '--diff-filter=ACR'];
+
 /**
  * The `git` arguments for the additions to scan: the staged index, or the
- * pull request range when a base commit is given.
+ * pull request range when a base commit is given. The options pick the
+ * output: the added lines by default, or PATH_OPTIONS for the added paths.
  */
-function diffArgs(baseSha) {
-  if (!baseSha) return ['diff', '--cached', '--unified=0'];
+function diffArgs(baseSha, options = ['--unified=0']) {
+  if (!baseSha) return ['diff', '--cached', ...options];
   if (!COMMIT_ID.test(baseSha)) return null;
-  return ['diff', '--unified=0', `${baseSha}...HEAD`];
+  return ['diff', ...options, `${baseSha}...HEAD`];
 }
 
 /** Return the set of file paths whose added lines carry a listed value. */
@@ -136,6 +144,29 @@ function findOffendingFiles(isListed, diff) {
     }
   }
   return [...offending];
+}
+
+const PATH_DIGITS = /\d{4,}/g;
+
+/** The added paths with a listed value in a run of 4 or more digits. */
+function findOffendingPaths(isListed, paths) {
+  return paths.filter((file) => (file.match(PATH_DIGITS) ?? []).some(isListed));
+}
+
+/** A path with every listed digit run masked, so a report never shows one. */
+function maskPath(isListed, file) {
+  return file.replace(PATH_DIGITS, (run) => (isListed(run) ? '*'.repeat(run.length) : run));
+}
+
+function git(args) {
+  return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
+}
+
+/** The files whose added lines, or whose own added path, carry a listed value. */
+function findOffending(isListed, baseSha) {
+  const inLines = findOffendingFiles(isListed, git(diffArgs(baseSha)));
+  const paths = git(diffArgs(baseSha, PATH_OPTIONS)).split('\0').filter(Boolean);
+  return [...new Set([...inLines, ...findOffendingPaths(isListed, paths)])];
 }
 
 /** Stop with exit 2: the scan cannot run as asked. Never prints the key. */
@@ -161,25 +192,13 @@ const BEFORE_SCAN = {
   mismatch: () => refuse(`the key does not match the key-check line of ${DENYLIST_NAME}.`),
 };
 
-function main() {
-  const baseSha = process.env.BASE_SHA ?? '';
-  const args = diffArgs(baseSha);
-  if (args === null) refuse('BASE_SHA is not a commit id.');
-  const list = parseDenylist(fs.readFileSync(DENYLIST_FILE, 'utf8'));
-  const key = loadKey(process.env);
-  BEFORE_SCAN[keyVerdict(key, list.keyCheck, process.env.PII_DENYLIST_KEY_REQUIRED === 'true')]();
-  const scope = baseSha ? `changes since ${baseSha}` : 'staged changes';
-  const diff = execFileSync('git', args, { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
-  const offending = findOffendingFiles(listMatcher(key, list.digests), diff);
-  if (offending.length === 0) {
-    console.log(`✅ pii-denylist: no known real values in ${scope}.`);
-    return;
-  }
+/** Name the offending files, their paths already masked, and stop with exit 1. */
+function report(scope, files) {
   console.error(
     `\n🛑 PII guard: ${scope} re-introduce a known real ` +
-      'account / card / API-key value in:',
+      'account / card / API-key value, in the content or the name of:',
   );
-  for (const file of offending) console.error(`   ${file}`);
+  for (const file of files) console.error(`   ${file}`);
   console.error(
     '\nUse the normalized fake values (accounts 1000xx, cards 1111/2222/…,\n' +
       'API keys AIzaSy.EXAMPLE.REDACTED.FIXTURE). The real values were scrubbed\n' +
@@ -188,14 +207,29 @@ function main() {
   process.exit(1);
 }
 
+function main() {
+  const baseSha = process.env.BASE_SHA ?? '';
+  if (diffArgs(baseSha) === null) refuse('BASE_SHA is not a commit id.');
+  const list = parseDenylist(fs.readFileSync(DENYLIST_FILE, 'utf8'));
+  const key = loadKey(process.env);
+  BEFORE_SCAN[keyVerdict(key, list.keyCheck, process.env.PII_DENYLIST_KEY_REQUIRED === 'true')]();
+  const isListed = listMatcher(key, list.digests);
+  const offending = findOffending(isListed, baseSha);
+  const scope = baseSha ? `changes since ${baseSha}` : 'staged changes';
+  if (offending.length > 0) report(scope, offending.map((file) => maskPath(isListed, file)));
+  console.log(`✅ pii-denylist: no known real values in ${scope}.`);
+}
+
 module.exports = {
   diffArgs,
   findOffendingFiles,
+  findOffendingPaths,
   keyCheckDigest,
   keyVerdict,
   listedDigest,
   listMatcher,
   loadKey,
+  maskPath,
   parseDenylist,
 };
 

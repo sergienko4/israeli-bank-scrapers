@@ -20,10 +20,11 @@ export interface Denylist {
  * The `git` arguments for the additions to scan.
  *
  * @param baseSha - Pull request base commit, or `''` for the staged index.
+ * @param options - `git diff` output options; the added lines by default.
  * @returns `diff --cached` arguments, a `<base>...HEAD` range, or `null` when
  *   the base is not a commit id.
  */
-export function diffArgs(baseSha: string): readonly string[] | null;
+export function diffArgs(baseSha: string, options?: readonly string[]): readonly string[] | null;
 
 /**
  * A value's list entry: HMAC-SHA256 under the key over the value's sha256 hex.
@@ -89,3 +90,24 @@ export function listMatcher(key: string, digests: ReadonlySet<string>): (token: 
  * @returns Offending file paths, each once.
  */
 export function findOffendingFiles(isListed: (token: string) => boolean, diff: string): string[];
+
+/**
+ * Added paths with a listed value in a run of 4 or more digits.
+ *
+ * @param isListed - Tells whether a token is on the list.
+ * @param paths - The paths the additions add, copy or rename.
+ * @returns The offending paths, in their given order.
+ */
+export function findOffendingPaths(
+  isListed: (token: string) => boolean,
+  paths: readonly string[],
+): string[];
+
+/**
+ * A path with every listed digit run masked, for a report.
+ *
+ * @param isListed - Tells whether a token is on the list.
+ * @param file - The path to show.
+ * @returns The path, each listed run of 4 or more digits replaced by `*`s.
+ */
+export function maskPath(isListed: (token: string) => boolean, file: string): string;

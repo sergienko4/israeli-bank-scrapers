@@ -11,6 +11,10 @@
  * so the list holds keyed digests. The key cases pin that a digest matches
  * only under its own key, that a missing or wrong key cannot pass as a clean
  * scan, and where the key is read from.
+ *
+ * <p>A file's name can carry a value too, so the path cases pin that an
+ * added path is checked by its digit runs and that a reported path never
+ * shows a listed one.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,16 +25,21 @@ import type { KeyVerdict } from '../../../../scripts/check-staged-pii.cjs';
 import {
   diffArgs,
   findOffendingFiles,
+  findOffendingPaths,
   keyCheckDigest,
   keyVerdict,
   listedDigest,
   listMatcher,
   loadKey,
+  maskPath,
   parseDenylist,
 } from '../../../../scripts/check-staged-pii.cjs';
 
 /** A synthetic value standing in for a denylisted real one. */
 const FAKE_SECRET = 'synthetic-denylisted-value-0000';
+
+/** A fake card suffix, listed here to stand in for a real one in a path. */
+const FAKE_RUN = '2222';
 
 /** A synthetic key — never the real one. */
 const TEST_KEY = 'ab'.repeat(32);
@@ -41,8 +50,11 @@ const OTHER_KEY = 'cd'.repeat(32);
 /** The synthetic value's list entry under the test key. */
 const FAKE_DIGEST = listedDigest(TEST_KEY, FAKE_SECRET);
 
-/** Matches the synthetic value only. */
-const IS_LISTED = listMatcher(TEST_KEY, new Set([FAKE_DIGEST]));
+/** The fake card suffix's list entry under the test key. */
+const FAKE_RUN_DIGEST = listedDigest(TEST_KEY, FAKE_RUN);
+
+/** Matches the synthetic value and the fake card suffix only. */
+const IS_LISTED = listMatcher(TEST_KEY, new Set([FAKE_DIGEST, FAKE_RUN_DIGEST]));
 
 /** The key-check digest a list made under the test key carries. */
 const TEST_KEY_CHECK = keyCheckDigest(TEST_KEY);
@@ -174,5 +186,19 @@ describe('check-staged-pii — key', () => {
     const raw = [...lines, 'not-a-digest  # label', ''].join('\n');
     const list = parseDenylist(raw);
     expect(list).toEqual({ keyCheck: TEST_KEY_CHECK, digests: new Set([FAKE_DIGEST]) });
+  });
+});
+
+describe('check-staged-pii — paths', () => {
+  it('[PII-10] reports an added path with a listed run of 4+ digits, word-joined or not', () => {
+    const listed = [`fixtures/card${FAKE_RUN}.json`, `dumps/${FAKE_RUN}/a.json`];
+    const unlisted = ['fixtures/card1111.json', 'dumps/2024/a.json', 'src/a.test.ts'];
+    const offending = findOffendingPaths(IS_LISTED, [...listed, ...unlisted]);
+    expect(offending).toEqual(listed);
+  });
+
+  it('[PII-11] masks every listed digit run in a reported path, and only those', () => {
+    const masked = maskPath(IS_LISTED, `2024/card${FAKE_RUN}_${FAKE_RUN}_1111.json`);
+    expect(masked).toBe('2024/card****_****_1111.json');
   });
 });

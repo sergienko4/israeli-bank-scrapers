@@ -94,6 +94,7 @@ The summary at the end names every failing gate. Detail logs are written to
 - It reports at most 15 CRITICAL or HIGH hits per fixture, and counts any further hits.
 - Each hit shows only its rule, severity, line:column and match length, never the matched text, because the hook keeps its output in `.pre-commit-output.log`.
 - `pii-staged` fails when any staged file re-adds a known scrubbed value. The list, `scripts/pii-denylist.hmac-sha256`, holds keyed HMAC-SHA256 digests, so nobody can test guesses against it without the key.
+- It checks the name of every added, copied or renamed file too: each run of 4 or more digits in the path, such as a card suffix in a fixture's name. A path in its report shows every listed run as `*`s.
 - The key comes from `PII_DENYLIST_KEY` or `~/.config/israeli-bank-scrapers/pii-denylist.key`. With neither, the hook prints a ⚠️ line and skips the gate rather than reporting a pass. A key that does not match the list's `key-check:` line fails the gate.
 - In CI the `PII denylist scan` job runs the same script over the pull request's additions, with the key from the `pii-denylist` environment. A missing key fails it on a pull request from this repository; a Dependabot pull request gets no secret, so there it warns and skips.
 
