@@ -2134,10 +2134,13 @@ jobs:
     # Depends on `changes`, NOT `validate`. This is a manifest-diff security
     # scan — it needs no build output, and coupling it to `validate` would let
     # an unrelated gate failure suppress a dependency-security check.
+    # It reads no `changes` output: a PR that edits only a manifest or
+    # requirements-docs.txt sets no `src` flag, yet it is exactly the PR that
+    # brings in a new dependency, and the action diffs the manifests itself.
+    # `needs: changes` stays for ordering only: PushConcurrencyBound.test.ts
+    # counts this job among the runners that start when `changes` ends.
     needs: changes
-    if: >-
-      github.event_name == 'pull_request' &&
-      needs.changes.outputs.src == 'true'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
