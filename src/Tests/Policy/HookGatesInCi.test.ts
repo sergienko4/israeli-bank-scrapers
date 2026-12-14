@@ -8,6 +8,11 @@
  * suite reads the hook, collects every gate it runs, and requires the same
  * command in an executable `run:` step of a workflow or composite action, so
  * a gate can never again exist only on one developer's machine.
+ *
+ * <p>It also pins that no staged scan is cached. A pass is cached against
+ * the staged tree, but the additions a staged scan reads depend on HEAD too:
+ * the same tree staged on an earlier HEAD can add a line the cached pass
+ * never read.
  */
 
 import { readFileSync } from 'node:fs';
@@ -74,8 +79,11 @@ const CI_STEP_FOR_GATE: Readonly<Record<string, ICoverage>> = {
 /** A `bg_gate "<label>"` call; the label names the gate. */
 const BG_GATE = /^\s*bg_gate\s+"(?<label>[^"]+)"/u;
 
-/** The command a `bg_gate` line runs: everything after its label and cache flag. */
-const BG_GATE_COMMAND = /^\s*bg_gate\s+"[^"]+"\s+"[^"]+"\s+(?<command>\S.*)$/u;
+/** A `bg_gate` line's cache flag, and the command it runs after its label and flag. */
+const BG_GATE_COMMAND = /^\s*bg_gate\s+"[^"]+"\s+"(?<cache>[^"]+)"\s+(?<command>\S.*)$/u;
+
+/** What a staged scan's `bg_gate` runs first: it clears `BASE_SHA` to read the staged diff. */
+const STAGED_SCAN = 'env BASE_SHA= ';
 
 /** An `npm run lint:<name>` call made directly, outside a `bg_gate`. */
 const DIRECT_SCRIPT = /\bnpm run (?<script>lint:[\w:-]+)/u;
@@ -224,6 +232,23 @@ function driftedGates(hook: string): readonly string[] {
   return drifted.map(entry => entry.gate);
 }
 
+/** A staged scan's label and the cache flag its `bg_gate` passes. */
+type StagedScan = readonly [label: string, cache: string];
+
+/**
+ * The hook's staged scans, with the cache flag each one passes.
+ * @param hook - Hook source.
+ * @returns A `[label, cache flag]` pair per scan, in file order.
+ */
+function stagedScans(hook: string): readonly StagedScan[] {
+  const lines = codeLines(hook).filter(line => line.includes(STAGED_SCAN));
+  return lines.map((line): StagedScan => {
+    const label = BG_GATE.exec(line)?.groups?.label ?? '';
+    const cache = BG_GATE_COMMAND.exec(line)?.groups?.cache ?? '';
+    return [label, cache];
+  });
+}
+
 const SYNTHETIC_HOOK = [
   'bg_gate "tsc" "yes" npm run type-check',
   '# bg_gate "commented" "yes" npm run lint:commented',
@@ -290,5 +315,16 @@ describe('every pre-commit gate also runs in CI', () => {
     expect(drifted).toEqual([]);
     expect(relabelled).toEqual(['tsc']);
     expect(sameLabel).toEqual(['eslint']);
+  });
+});
+
+describe('no staged scan is cached', () => {
+  it('[HGC-8] each scan of the staged additions runs on every commit', () => {
+    const hook = readRepoFile(HOOK);
+    const scans = stagedScans(hook);
+    expect(scans).toEqual([
+      ['pii-staged', 'no'],
+      ['plan-refs', 'no'],
+    ]);
   });
 });

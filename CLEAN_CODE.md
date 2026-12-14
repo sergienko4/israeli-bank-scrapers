@@ -227,7 +227,7 @@ git commit
   → Phase 1: prettier --write on staged src/ files, then re-stage
   → Phase 2: every gate in parallel, cached per staged tree
     (cache off while unstaged changes exist):
-      tsc, cycles, fixtures-pii, pii-staged, plan-refs (not cached)
+      tsc, cycles, fixtures-pii; pii-staged and plan-refs (not cached)
       + eslint, biome   on the staged src/ code files (whole src
                         above 50 files; not cached)
       + architecture    on the staged src/ files (whole src above 50;

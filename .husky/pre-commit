@@ -92,14 +92,14 @@ wait_all() {
 # Leaks cannot be taken back once pushed, so these stay local as well as in
 # CI and run on every commit, source or not. BASE_SHA is cleared so a value
 # left exported in the shell cannot turn a staged scan into a branch-wide
-# one. plan-refs is not cached: the staged additions depend on HEAD as well
-# as on the staged tree.
+# one. Neither staged scan is cached: the additions it reads depend on HEAD
+# as well as on the staged tree.
 leak_gates() {
     bg_gate "fixtures-pii" "yes" npm run lint:fixtures-pii
     if pii_key_missing; then
         log "  ⚠️  pii-staged skipped — $PII_KEY_HINT"
     else
-        bg_gate "pii-staged" "yes" env BASE_SHA= npm run lint:pii-staged
+        bg_gate "pii-staged" "no" env BASE_SHA= npm run lint:pii-staged
     fi
     bg_gate "plan-refs" "no" env BASE_SHA= npm run lint:plan-refs
 }
