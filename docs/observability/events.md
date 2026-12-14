@@ -60,7 +60,7 @@ Every phase emits one record per sub-step (`PRE` / `ACTION` / `POST` / `FINAL`) 
 | `message: api-direct-scrape.post`                   | debug | Scrape POST begins                                      |
 | `--- Account <redacted> \| N txns ---` in `message` | info  | Per-account transaction count                           |
 | Redacted transaction preview in `message`           | debug | Dates and centrally redacted amount/merchant hints      |
-| `message: api-direct-scrape.final`                  | debug | Balance-resolution output is assembled                  |
+| `message: api-direct-scrape.final`                  | debug | Scrape FINAL begins                                     |
 
 Authentication/OTP-specific diagnostics depend on the bank's declarative
 HTTP flow. There are no INIT, LOGIN, DOM completion, dashboard or

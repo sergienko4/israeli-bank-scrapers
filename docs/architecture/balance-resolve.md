@@ -1,7 +1,10 @@
 # Account and card balances
 
-Every API-direct shape emits `balanceResolution` for the final result.
-The standalone browser-era balance phase and its state slots are removed.
+Each account in the result carries the balance its bank's shape put on that
+account's own record. Two accounts that share a number keep their own
+balances, and an account with no balance keeps none rather than borrowing
+another account's figure. The standalone browser-era balance phase and its
+state slots are removed.
 
 ## Card-issuer balances under the direct-API model
 

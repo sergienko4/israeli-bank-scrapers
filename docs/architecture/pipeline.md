@@ -20,10 +20,10 @@ flowchart LR
     ADC["API-DIRECT-CALL<br/>(login + OTP over JSON API)"] --> ADS["API-DIRECT-SCRAPE<br/>(hard-model shape — no nav)"]
 ```
 
-| Phase                                               | Owner concern                                                                                                                                         |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [API-DIRECT-CALL](../phases/api-direct-call.md)     | Login + OTP over the bank's JSON API                                                                                                                  |
-| [API-DIRECT-SCRAPE](../phases/api-direct-scrape.md) | Walk the bank's typed hard-model shape (accounts + balances + transactions) over direct REST/GraphQL — no nav; `.final` emits `ctx.balanceResolution` |
+| Phase                                               | Owner concern                                                                                                                                       |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [API-DIRECT-CALL](../phases/api-direct-call.md)     | Login + OTP over the bank's JSON API                                                                                                                |
+| [API-DIRECT-SCRAPE](../phases/api-direct-scrape.md) | Walk the bank's typed hard-model shape (accounts + balances + transactions) over direct REST/GraphQL — no nav; each account carries its own balance |
 
 ## The Procedure result pattern
 
@@ -73,18 +73,17 @@ The seven are not every callback that sees a response. The rest fall into three 
 
 Key slots:
 
-| Slot                | Owner                    | Purpose                                                                                                                                                                                                                                                                                             |
-| ------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `durableAuth`       | API-DIRECT-CALL.action   | `IDurableAuthState` — the long-lived re-login artifact feeding `result.persistentOtpToken`                                                                                                                                                                                                          |
-| `apiMediator`       | transport context wiring | Authenticated `ApiMediator`, wired at context build by `resolveApiMediator`, whose ordered transport rules pick `createMtlsApiMediator` (client cert / TLS profile) or `createNativeApiMediator` (`nativeFetch`), and fail closed when a block declares neither, then consumed by `API-DIRECT-CALL` |
-| `scrape`            | API-DIRECT-SCRAPE.post   | `accounts`, `accountIdentities` produced by the hard-model shape                                                                                                                                                                                                                                    |
-| `balanceResolution` | API-DIRECT-SCRAPE.final  | Final `Map<accountNumber, number>` → `PipelineResult`                                                                                                                                                                                                                                               |
-| `windowEnd`         | Coverage backfill        | Optional internal upper bound for an older requested slice                                                                                                                                                                                                                                          |
-| `diagnostics`       | Shared context           | Per-run diagnostic state                                                                                                                                                                                                                                                                            |
+| Slot          | Owner                    | Purpose                                                                                                                                                                                                                                                                                             |
+| ------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `durableAuth` | API-DIRECT-CALL.action   | `IDurableAuthState` — the long-lived re-login artifact feeding `result.persistentOtpToken`                                                                                                                                                                                                          |
+| `apiMediator` | transport context wiring | Authenticated `ApiMediator`, wired at context build by `resolveApiMediator`, whose ordered transport rules pick `createMtlsApiMediator` (client cert / TLS profile) or `createNativeApiMediator` (`nativeFetch`), and fail closed when a block declares neither, then consumed by `API-DIRECT-CALL` |
+| `scrape`      | API-DIRECT-SCRAPE.post   | `accounts`, `accountIdentities` produced by the hard-model shape                                                                                                                                                                                                                                    |
+| `windowEnd`   | Coverage backfill        | Optional internal upper bound for an older requested slice                                                                                                                                                                                                                                          |
+| `diagnostics` | Shared context           | Per-run diagnostic state                                                                                                                                                                                                                                                                            |
 
-> Every pipeline bank follows the same `apiMediator` → `scrape` → `balanceResolution` slot sequence; the transport context wiring mints the mediator and `API-DIRECT-CALL` consumes it.
+> Every pipeline bank follows the same `apiMediator` → `scrape` slot sequence; the transport context wiring mints the mediator and `API-DIRECT-CALL` consumes it.
 
-`balanceResolution` is the single source of truth read by [`PipelineResult.combineWithBalance`](https://github.com/sergienko4/israeli-bank-scrapers/blob/{{BRANCH}}/src/Scrapers/Pipeline/Core/PipelineResult.ts).
+[`PipelineResult`](https://github.com/sergienko4/israeli-bank-scrapers/blob/{{BRANCH}}/src/Scrapers/Pipeline/Core/PipelineResult.ts) returns each scraped account with the balance on its own record, so two accounts that share a number keep their own balances.
 
 <a id="headless-transports"></a>
 
