@@ -31,6 +31,12 @@ before the bank's hook and again after it: an aborted run never starts the hook,
 and an abort that fires while it runs wins over the hook's outcome. A key
 derivation in progress cannot be interrupted, so the run stops once it settles.
 
+The warm-token strategy applies the same rule to its own key derivations. It
+checks `isRunAborted()` before and after it verifies a stored token, and before
+and after it mints the next one. An aborted run starts neither, and an abort
+that fires during one wins over its outcome, so the run sends no further
+request, publishes no token and ends with the same `TIMEOUT` failure.
+
 ## Both transports
 
 The capped native transport (`CappedBody.requestSignal`) and the node:https

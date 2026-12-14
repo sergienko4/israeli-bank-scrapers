@@ -208,6 +208,8 @@ interface IBundleRunArgs extends IBundleOpts {
   readonly hasSession?: boolean;
   /** Cookie session to use instead of the spy's. */
   readonly session?: ICookieSession;
+  /** Run controller to abort as each request is sent. */
+  readonly abortOnPost?: AbortController;
 }
 
 /**
@@ -216,8 +218,9 @@ interface IBundleRunArgs extends IBundleOpts {
  * @returns The run's parts.
  */
 function makeRun(args: IBundleRunArgs): IBundleRun {
+  const { responses, abortOnPost } = args;
   const captures: IApiPostCapture[] = [];
-  const stub = makeStubMediator({ responses: args.responses, captures });
+  const stub = makeStubMediator({ responses, captures, abortOnPost });
   const jar = makeJarSpy(captures, WARM_COOKIES);
   const cookies = args.session ?? jar.session;
   const bus = args.hasSession === false ? stub : { ...stub, cookies, clientCert: jar.cert };
@@ -460,12 +463,12 @@ describe('carry-bundle coldFallback', () => {
 
   it('any: a cancelled warm login does not escalate to a cold login', async (): Promise<void> => {
     const warmFail = fail(ScraperErrorTypes.Timeout, `${WARM_CALL} timed out`);
-    const run = makeRun({ responses: [warmFail] });
-    const creds = credsWith(STORED);
     const controller = new AbortController();
-    controller.abort();
+    const responses = [warmFail, REGISTER_OK, TOKEN_OK];
+    const run = makeRun({ responses, abortOnPost: controller });
+    const creds = credsWith(STORED);
     /**
-     * Resolve inside the aborted scope.
+     * Resolve in a run cancelled as its warm step is sent.
      * @returns The header value or the warm failure.
      */
     const work = (): Promise<Procedure<string>> => resolveVia(run, creds);
