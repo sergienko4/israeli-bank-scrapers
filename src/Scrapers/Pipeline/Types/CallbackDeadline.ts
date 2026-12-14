@@ -12,6 +12,11 @@ const DEFAULT_CALLBACK_TIMEOUT_MS = 30_000;
 
 /** Largest delay the platform timer accepts, in milliseconds. */
 const MAX_TIMER_MS = 2_147_483_647;
+
+/**
+ * The fixed message of a cancelled run: every abort failure and abort
+ * rejection carries it, so a caller can tell an abort from another error.
+ */
 const RUN_ABORT_MESSAGE = 'scrape aborted';
 
 /** Rejection raised when a caller callback exceeds its budget. */
@@ -182,5 +187,5 @@ async function withCallbackDeadline<T>(work: Promise<T>, timeoutMs?: number): Pr
   return Promise.race(races).finally(cleanup);
 }
 
-export { CallbackTimeoutError };
+export { CallbackTimeoutError, RUN_ABORT_MESSAGE };
 export default withCallbackDeadline;

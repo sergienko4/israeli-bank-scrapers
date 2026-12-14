@@ -3,6 +3,7 @@
 import { ScraperErrorTypes } from '../../../Base/ErrorTypes.js';
 import type BasePhase from '../../Phases/Base/BasePhase.js';
 import { setActivePhase, setActiveStage } from '../../Types/ActiveState.js';
+import { RUN_ABORT_MESSAGE } from '../../Types/CallbackDeadline.js';
 import { toErrorMessage } from '../../Types/ErrorUtils.js';
 import type PhaseName from '../../Types/Phase.js';
 import type { IPipelineContext } from '../../Types/PipelineContext.js';
@@ -110,7 +111,7 @@ async function executeTracedPhase(
 function abortRefusal(): IProcedureFailure | false {
   const signal = currentAbortSignal();
   if (signal === false || !signal.aborted) return false;
-  return fail(ScraperErrorTypes.Timeout, 'scrape aborted');
+  return fail(ScraperErrorTypes.Timeout, RUN_ABORT_MESSAGE);
 }
 
 /**
