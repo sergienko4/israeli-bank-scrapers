@@ -169,17 +169,42 @@ function diffArgs(baseSha, options = ['--unified=0']) {
   return [...GIT_DIFF, ...options, `${baseSha}...HEAD`];
 }
 
-/** Return the set of file paths whose added lines carry a listed value. */
+/** Adds the file to the report when its added line carries a listed value. */
+function scanAdded(state, line) {
+  if (candidateTokens(line.slice(1)).some(state.isListed)) state.offending.add(state.file);
+}
+
+/**
+ * The diff line kinds that matter, tried in order. A `+++ b/` line names the
+ * file only inside a header, so an added line that itself opens with `++` is
+ * still scanned as content.
+ */
+const LINE_KINDS = [
+  {
+    matches: (_state, line) => line.startsWith('diff --git '),
+    apply: (state) => Object.assign(state, { inHeader: true }),
+  },
+  {
+    matches: (state, line) => state.inHeader && line.startsWith('+++ b/'),
+    apply: (state, line) => Object.assign(state, { file: line.slice(6) }),
+  },
+  {
+    matches: (_state, line) => line.startsWith('@@'),
+    apply: (state) => Object.assign(state, { inHeader: false }),
+  },
+  { matches: (state, line) => !state.inHeader && line.startsWith('+'), apply: scanAdded },
+];
+
+/**
+ * Return the set of file paths whose added lines carry a listed value. The
+ * scan opens inside a header, as git's own output does.
+ */
 function findOffendingFiles(isListed, diff) {
-  const offending = new Set();
-  let file = '';
+  const state = { isListed, file: '', inHeader: true, offending: new Set() };
   for (const line of diff.split('\n')) {
-    if (line.startsWith('+++ b/')) file = line.slice(6);
-    else if (line.startsWith('+') && !line.startsWith('+++')) {
-      if (candidateTokens(line.slice(1)).some(isListed)) offending.add(file);
-    }
+    LINE_KINDS.find((kind) => kind.matches(state, line))?.apply(state, line);
   }
-  return [...offending];
+  return [...state.offending];
 }
 
 const PATH_DIGITS = /\d{4,}/g;

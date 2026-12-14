@@ -19,6 +19,9 @@
  * <p>A list line the parser skipped would silently shrink the list, so the
  * list cases pin that such a line, a list with no digest, or one without
  * exactly one key-check line, is refused.
+ *
+ * <p>An added line can itself open with `++`, so a detection case pins that
+ * such a line is scanned as content and never taken for a file's header.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -177,6 +180,14 @@ describe('check-staged-pii — detection', () => {
     const isListedUnderOtherKey = listMatcher(OTHER_KEY, new Set([FAKE_DIGEST]));
     const offending = findOffendingFiles(isListedUnderOtherKey, diff);
     expect(offending).toEqual([]);
+  });
+
+  it('[PII-13] scans an added line that opens with ++, never reading it as a file name', () => {
+    const header = ['diff --git a/src/d.ts b/src/d.ts', '--- a/src/d.ts', '+++ b/src/d.ts'];
+    const added = ['+++ b/src/other.ts', `+++${FAKE_SECRET}`];
+    const diff = [...header, '@@ -0,0 +1,2 @@', ...added].join('\n');
+    const offending = findOffendingFiles(IS_LISTED, diff);
+    expect(offending).toEqual(['src/d.ts']);
   });
 });
 

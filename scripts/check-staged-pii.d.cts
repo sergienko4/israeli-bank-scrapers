@@ -89,7 +89,9 @@ export function keyVerdict(key: string, keyCheck: string, required: boolean): Ke
 export function listMatcher(key: string, digests: ReadonlySet<string>): (token: string) => boolean;
 
 /**
- * Files whose added lines carry a listed value.
+ * Files whose added lines carry a listed value. A `+++ b/` line names the
+ * file only in the header before a file's first hunk, so an added line that
+ * itself opens with `++` is still scanned.
  *
  * @param isListed - Tells whether a token is on the list.
  * @param diff - Unified diff text, `--unified=0`.
