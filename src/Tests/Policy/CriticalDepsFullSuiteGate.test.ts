@@ -11,6 +11,10 @@
  * the wiring: every heavy job, and every heavy step of a job that holds
  * several gates, must gate on `full_suite`, so re-adding a `src`-only gate
  * fails here instead of silently shrinking coverage.
+ *
+ * <p>The files under `scripts/` sit outside `src/`, but their tests run in
+ * `unit-tests`, so the detector routes all of them to `ci_scripts`; the
+ * script-routing test fails when a tracked script would skip that job.
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -19,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parse } from 'yaml';
 
+import { trackedFiles } from '../Helpers/RepoFiles.js';
 import { checkedRun, CLEAN_ENV, git, inTempDir } from '../Helpers/ScratchGit.js';
 import gateTrigger from '../Helpers/StaticGateGuard.js';
 
@@ -614,5 +619,17 @@ describe('CriticalDepsFullSuiteGate', () => {
       script.split('\n').find(line => line.includes('has') && line.includes('ci_scripts=true')) ??
       '';
     expect(ciScriptsRule).toContain('husky');
+  });
+
+  it('[CI-CRIT-GATE] Detector_ScriptChange_ShouldRunTheUnitTests', () => {
+    const script = read(DETECTOR);
+    const rule = /^if has '(?<pattern>[^']+)'; then ci_scripts=true; fi$/mu.exec(script);
+    const pattern = new RegExp(rule?.groups?.pattern ?? '^$', 'u');
+    const scripts = trackedFiles().filter((path): boolean => path.startsWith('scripts/'));
+    const skipped = scripts.filter((path): boolean => !pattern.test(path));
+    const condition = jobCondition('unit-tests');
+    expect(scripts.length).toBeGreaterThan(0);
+    expect(skipped).toEqual([]);
+    expect(condition).toContain("needs.changes.outputs.ci_scripts == 'true'");
   });
 });

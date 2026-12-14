@@ -28,7 +28,9 @@ in `pr.yml` states its own condition. The matrix below is the source of truth.
 resolved version of any production dependency (`@babel/parser`,
 `moment`, `moment-timezone`, `parse5`, `pino`) sets `critical_deps`, even
 without a source edit. Dependency-only changes also select the unit, mocked
-E2E and package jobs. `CriticalDepsFullSuiteGate.test.ts` pins that routing.
+E2E and package jobs. A change under `scripts/` sets `ci_scripts`, which
+selects the unit job that tests those scripts.
+`CriticalDepsFullSuiteGate.test.ts` pins that routing.
 The browser-stack gate and browser integration harness are removed.
 
 Post-merge is a different pipeline: one `Main Pipeline` run per merge — scans
