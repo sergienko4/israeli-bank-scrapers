@@ -427,6 +427,18 @@ describe('PrYamlGateHardening — the real-bank gates keep their access controls
   });
 });
 
+describe('PrYamlGateHardening — dependency review covers every pull request', () => {
+  // A PR that edits only a manifest or requirements-docs.txt sets no `src`
+  // flag, yet it is exactly the PR that brings in a new dependency. Pinned
+  // whole, so a later skip (say, for Dependabot) needs a deliberate edit here.
+  it('[PR-YAML-DEP-REVIEW] dependency-review runs on every pull request', () => {
+    const job = loadPrYaml().jobs?.['dependency-review'] ?? {};
+    const condition = conditionOf(job);
+
+    expect(condition).toBe("github.event_name == 'pull_request'");
+  });
+});
+
 /** The job whose only purpose is to exercise a real bash 3.2. */
 const MACOS_JOB_KEY = 'portability-macos';
 

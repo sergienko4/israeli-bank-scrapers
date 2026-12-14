@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Detect which file groups this PR / push changed.
 # ================================================
-# Inputs (from env, set by pr.yml validate job):
-#   BASE_SHA — the merge-base on the PR target branch, or the SHA
-#              before the push on a push-to-main event.
+# Inputs (env):
+#   BASE_SHA — on a pull request, the merge commit's first parent, which
+#              pr-diff-base.sh resolves in pr.yml's `changes` job; on a
+#              push to main, the SHA before the push; empty on a manual run.
 #
 # Outputs (written to $GITHUB_OUTPUT, consumed by step-level `if:`
 #          guards in pr.yml and by `needs.validate.outputs.*` on
@@ -20,36 +21,37 @@
 #   pipeline_ts — `src/Scrapers/Pipeline/**/*.ts` was modified
 #                 (drives the docs-coverage canary)
 #   ci_scripts  — `.github/scripts/ci/**`, `.github/workflows/**`,
-#                 `.github/actions/**`, `.husky/**` or either docs
-#                 requirements file was modified (drives the CI scripts smoke
-#                 test and the docs-pin policy suite, which pinned the gate
-#                 wiring and the docs lock).
-#                 `scripts/check-shell-portability.mjs` is included for the
-#                 same self-testing reason `metrics` exists: it is the gate
-#                 that keeps those shell files runnable on macOS and
-#                 Windows, and it sits outside every other group, so it
-#                 could otherwise be weakened and merged without the job
-#                 that runs it ever firing. The compatibility tooling is
-#                 included for the same reason: its unit tests live under
-#                 `src/Tests/Unit/Tools`, but the scripts themselves sit
-#                 outside `src/`, so a script-only edit would otherwise skip
-#                 the suite that proves it. The scheduled watches —
-#                 `scripts/npm-audit/**`, `scripts/npm-audit-watch.mjs`,
-#                 `scripts/dev-tooling/**`, `scripts/dev-tooling-watch.mjs`,
-#                 `docker/Dockerfile.dev-tooling-probe`,
-#                 `scripts/run-typedoc.mjs` and `typedoc.json`
-#                 — are included for the same reason: they run on a cron or
-#                 post-merge in `docs.yml`, so `unit-tests` is what proves a
-#                 change to them before it merges.
+#                 `.github/actions/**`, `.husky/**`, either docs
+#                 requirements file or the zizmor lock (`.github/zizmor/**`)
+#                 was modified (drives the CI scripts smoke test and the
+#                 pin policy suites, which pin the gate wiring and both
+#                 locks).
+#                 Everything under `scripts/` is included too: the tests
+#                 for those scripts live under `src/Tests`, but the scripts
+#                 sit outside `src/`, so a script-only edit would otherwise
+#                 skip the `unit-tests` job that proves them. One of them,
+#                 `scripts/check-shell-portability.mjs`, is the gate that
+#                 keeps those shell files runnable on macOS and Windows, so
+#                 an edit to it must fire the job that runs it: the same
+#                 self-testing reason `metrics` exists.
+#                 `docker/Dockerfile.dev-tooling-probe` and `typedoc.json`
+#                 are included because the jobs that use them run only on
+#                 a cron or post-merge in `docs.yml`, so `unit-tests` is
+#                 what proves a change to them before it merges.
+#                 `docker/Dockerfile.ci-mirror` is included for the same
+#                 reason: CI never builds that image, so `unit-tests` is
+#                 what proves an edit keeps its Node tarball check.
 #   metrics     — `scripts/decoupling-metrics/**` was modified. That tree
-#                 sits outside both `src/` and `.github/`, so it matched NO
-#                 other group: the tool that measures architectural
-#                 regressions could itself be weakened and merged without
-#                 the gate that depends on it ever running. Same
-#                 self-testing role `ci_scripts` plays for the memory gate.
+#                 sits outside both `src/` and `.github/`, so this flag
+#                 gives the decoupling gate a trigger of its own (the tree
+#                 also sets `ci_scripts`, as all of `scripts/` does): the
+#                 tool that measures architectural regressions could
+#                 otherwise be weakened and merged without the gate that
+#                 depends on it ever running. Same self-testing role
+#                 `ci_scripts` plays for the memory gate.
 #   test_config — a Jest config (`jest.*.js` / `jest.*.cjs`) or the Jest-scope
 #                 checker (`scripts/check-jest-scopes.mjs`) was modified.
-#                 These files sit at the repo root, so they match NO other
+#                 The configs sit at the repo root, so they match NO other
 #                 group: a change to `transformIgnorePatterns`, `moduleNameMapper`
 #                 or `testEnvironment` used to reach main with the unit suite
 #                 never having run under the new config. Forces `unit-tests`.
@@ -133,9 +135,9 @@ if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
   git fetch --no-tags --depth 1 origin "${BASE_SHA}" 2>/dev/null || true
 fi
 
-# `...HEAD` (three dots) compares HEAD against the merge-base with
-# BASE_SHA, which is what we want for PRs: files the PR added/changed,
-# not files main moved meanwhile.
+# `...HEAD` (three dots) diffs HEAD against its merge base with
+# BASE_SHA. On a pull request HEAD is the merge commit and BASE_SHA
+# its first parent, so the diff holds only the files the PR changes.
 #
 # `--no-renames` keeps a rename visible as a delete plus an add. Git
 # detects renames by default and `--name-only` then prints only the
@@ -243,7 +245,7 @@ if has '^src/'; then src=true; fi
 if has '\.md$'; then md=true; fi
 if has '^docs/|^mkdocs_hooks/|^mkdocs\.yml$|^requirements-docs\.(in|txt)$|^typedoc\.json$|^scripts/run-typedoc\.mjs$|^compatibility\.json$|^scripts/build-compatibility\.mjs$'; then docs=true; fi
 if has '^src/Scrapers/Pipeline/.*\.ts$'; then pipeline_ts=true; fi
-if has '^\.github/scripts/ci/|^\.github/workflows/|^\.github/actions/|^\.husky/|^scripts/check-shell-portability\.mjs$|^scripts/npm-audit/|^scripts/npm-audit-watch\.mjs$|^scripts/dev-tooling/|^scripts/dev-tooling-watch\.mjs$|^docker/Dockerfile\.dev-tooling-probe$|^typedoc\.json$|^scripts/run-typedoc\.mjs$|^scripts/(build-compatibility|upgrade-notes|stamp-compatibility|check-compatibility-versions)\.mjs$|^requirements-docs\.(in|txt)$'; then ci_scripts=true; fi
+if has '^\.github/scripts/ci/|^\.github/workflows/|^\.github/actions/|^\.husky/|^scripts/|^docker/Dockerfile\.dev-tooling-probe$|^docker/Dockerfile\.ci-mirror$|^typedoc\.json$|^requirements-docs\.(in|txt)$|^\.github/zizmor/'; then ci_scripts=true; fi
 if has '^package\.json$|^package-lock\.json$|^\.github/dependabot\.yml$|^renovate\.json$|^\.nvmrc$'; then deps=true; fi
 if has '^jest\..*\.(js|cjs|mjs|ts)$|^jest\.config\.(js|cjs|mjs|ts)$|^scripts/check-jest-scopes\.mjs$'; then test_config=true; fi
 if has '^scripts/decoupling-metrics/'; then metrics=true; fi

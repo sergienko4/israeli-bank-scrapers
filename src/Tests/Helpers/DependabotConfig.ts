@@ -1,5 +1,6 @@
 /**
- * DependabotConfig — the npm groups `.github/dependabot.yml` declares.
+ * DependabotConfig — the updates and npm groups `.github/dependabot.yml`
+ * declares.
  *
  * <p>Shared by the Dependabot wiring tests, so each reads the file the same
  * way and none re-implements the lookup.
@@ -59,5 +60,19 @@ function npmGroupMap(): Readonly<Record<string, IDependabotGroup>> {
   return npm?.groups ?? {};
 }
 
+/**
+ * Whether Dependabot watches one ecosystem in one directory.
+ *
+ * @param ecosystem - Its `package-ecosystem`, e.g. `pip`.
+ * @param directory - Its `directory`, e.g. `/.github/zizmor`.
+ * @returns True when a matching update entry exists.
+ */
+function hasUpdate(ecosystem: string, directory: string): boolean {
+  const updates = loadDependabot().updates ?? [];
+  return updates.some(
+    item => item['package-ecosystem'] === ecosystem && item.directory === directory,
+  );
+}
+
 export type { IDependabotGroup };
-export { npmGroupMap };
+export { hasUpdate, npmGroupMap };

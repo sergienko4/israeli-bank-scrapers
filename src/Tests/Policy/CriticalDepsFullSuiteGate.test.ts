@@ -11,16 +11,20 @@
  * the wiring: every heavy job, and every heavy step of a job that holds
  * several gates, must gate on `full_suite`, so re-adding a `src`-only gate
  * fails here instead of silently shrinking coverage.
+ *
+ * <p>The files under `scripts/` sit outside `src/`, but their tests run in
+ * `unit-tests`, so the detector routes all of them to `ci_scripts`; the
+ * script-routing test fails when a tracked script would skip that job.
  */
 
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parse } from 'yaml';
 
+import { trackedFiles } from '../Helpers/RepoFiles.js';
+import { checkedRun, CLEAN_ENV, git, inTempDir } from '../Helpers/ScratchGit.js';
 import gateTrigger from '../Helpers/StaticGateGuard.js';
 
 const THIS_FILE_PATH = fileURLToPath(import.meta.url);
@@ -307,58 +311,6 @@ function countOf(haystack: string, needle: string): number {
 const UNRELATED_PATH = 'docs/guide.md';
 
 /**
- * The environment minus every inherited `GIT_*` variable. Husky runs this
- * suite from a git hook, which exports `GIT_INDEX_FILE` and friends; left in
- * place they would point the throwaway repo's git at THIS repo's index.
- */
-const INHERITED_ENV = Object.entries(process.env);
-const NON_GIT_ENV = INHERITED_ENV.filter(([key]): boolean => !key.startsWith('GIT_'));
-const CLEAN_ENV: NodeJS.ProcessEnv = Object.fromEntries(NON_GIT_ENV);
-
-/** Git options that isolate a run from the user's hooks, signing and identity. */
-const GIT_ISOLATION = [
-  ...['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false'],
-  ...['-c', 'user.name=t', '-c', 'user.email=t@example.invalid'],
-];
-
-/** Where and how a checked command runs. */
-interface ICheckedRun {
-  readonly cwd: string;
-  readonly env: NodeJS.ProcessEnv;
-  /** Exit statuses that mean success; only 0 when omitted. */
-  readonly okStatuses?: readonly number[];
-}
-
-/**
- * Run a command and fail on a spawn error or any other exit status, so a
- * crashed git or detector cannot pass as an empty or partial result.
- *
- * @param command - Executable.
- * @param args - Its arguments.
- * @param run - Working directory, environment and accepted exit statuses.
- * @returns Trimmed stdout.
- */
-function checkedRun(command: string, args: readonly string[], run: ICheckedRun): string {
-  const { okStatuses = [0], ...options } = run;
-  const result = spawnSync(command, args, { ...options, encoding: 'utf8' });
-  if (result.error !== undefined) throw result.error;
-  if (okStatuses.includes(result.status ?? -1)) return result.stdout.trim();
-  const commandLine = [command, ...args].join(' ');
-  throw new RangeError(`${commandLine} exited ${String(result.status)}: ${result.stderr}`);
-}
-
-/**
- * Run git in a throwaway repo, isolated from the user's hooks and signing.
- *
- * @param dir - Repository root.
- * @param args - Git arguments.
- * @returns Trimmed stdout; throws when git fails.
- */
-function git(dir: string, ...args: string[]): string {
-  return checkedRun('git', [...GIT_ISOLATION, ...args], { cwd: dir, env: CLEAN_ENV });
-}
-
-/**
  * Turn a throwaway directory into a two-commit repo whose head adds one file.
  *
  * @param dir - Empty directory to initialise.
@@ -409,23 +361,6 @@ function runDetector(
   const lines = text.trim().split('\n');
   const pairs = lines.map(parseOutputLine);
   return Object.fromEntries(pairs);
-}
-
-/**
- * Run a body in a fresh temp directory, removed afterwards.
- *
- * @param body - Work to do in the directory.
- * @returns What the body returns.
- */
-function inTempDir<T>(body: (dir: string) => T): T {
-  const tempRoot = tmpdir();
-  const prefix = join(tempRoot, 'critical-deps-');
-  const dir = mkdtempSync(prefix);
-  try {
-    return body(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 }
 
 /**
@@ -684,5 +619,17 @@ describe('CriticalDepsFullSuiteGate', () => {
       script.split('\n').find(line => line.includes('has') && line.includes('ci_scripts=true')) ??
       '';
     expect(ciScriptsRule).toContain('husky');
+  });
+
+  it('[CI-CRIT-GATE] Detector_ScriptChange_ShouldRunTheUnitTests', () => {
+    const script = read(DETECTOR);
+    const rule = /^if has '(?<pattern>[^']+)'; then ci_scripts=true; fi$/mu.exec(script);
+    const pattern = new RegExp(rule?.groups?.pattern ?? '^$', 'u');
+    const scripts = trackedFiles().filter((path): boolean => path.startsWith('scripts/'));
+    const skipped = scripts.filter((path): boolean => !pattern.test(path));
+    const condition = jobCondition('unit-tests');
+    expect(scripts.length).toBeGreaterThan(0);
+    expect(skipped).toEqual([]);
+    expect(condition).toContain("needs.changes.outputs.ci_scripts == 'true'");
   });
 });

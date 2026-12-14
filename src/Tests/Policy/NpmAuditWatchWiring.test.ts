@@ -78,8 +78,11 @@ describe('npm advisory monitor wiring', () => {
 
   it('[NAW-4] script-only edits trigger CI wiring tests', () => {
     const detector = readFileSync(DETECTOR_PATH, 'utf8');
-    const lines = detector.split('\n').filter(line => line.includes('ci_scripts=true; fi'));
-    const ciDetection = lines.join('\n');
-    expect(ciDetection).toContain('scripts/npm-audit');
+    const rule = /^if has '(?<pattern>[^']+)'; then ci_scripts=true; fi$/mu.exec(detector);
+    const pattern = new RegExp(rule?.groups?.pattern ?? '^$', 'u');
+    const isScanCovered = pattern.test('scripts/npm-audit/scan.mjs');
+    const isWatchCovered = pattern.test('scripts/npm-audit-watch.mjs');
+    expect(isScanCovered).toBe(true);
+    expect(isWatchCovered).toBe(true);
   });
 });

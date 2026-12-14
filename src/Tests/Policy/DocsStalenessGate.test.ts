@@ -62,10 +62,13 @@ const STEP_MINUTES = 10;
 const GATE_COMMAND = 'bash .github/scripts/ci/docs-staleness.sh';
 const GATE_SCRIPT_NAME = 'docs-staleness.sh';
 
-/** The pull request's base, which the script diffs the merge commit against. */
+/**
+ * The pull request's base, which the script diffs the merge commit against:
+ * the merge commit's first parent, which `Detect changes` resolves.
+ */
 const BASE_ENV = {
   BASE_REF: '${{ github.event.pull_request.base.ref }}',
-  BASE_SHA: '${{ github.event.pull_request.base.sha }}',
+  BASE_SHA: '${{ needs.changes.outputs.base_sha }}',
 };
 
 /**

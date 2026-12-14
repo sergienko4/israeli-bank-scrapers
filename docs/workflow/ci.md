@@ -7,6 +7,7 @@ source-files:
   - .github/workflows/cache-cleanup.yml
   - .github/workflows/dev-tooling-watch.yml
   - .github/scripts/ci/detect-changes.sh
+  - .github/scripts/ci/pr-diff-base.sh
   - .github/actions/setup-consumer-runtime/action.yml
   - .github/scripts/ci/consumer-install.sh
   - .github/scripts/ci/consumer-smoke.cjs
@@ -27,7 +28,9 @@ in `pr.yml` states its own condition. The matrix below is the source of truth.
 resolved version of any production dependency (`@babel/parser`,
 `moment`, `moment-timezone`, `parse5`, `pino`) sets `critical_deps`, even
 without a source edit. Dependency-only changes also select the unit, mocked
-E2E and package jobs. `CriticalDepsFullSuiteGate.test.ts` pins that routing.
+E2E and package jobs. A change under `scripts/` sets `ci_scripts`, which
+selects the unit job that tests those scripts.
+`CriticalDepsFullSuiteGate.test.ts` pins that routing.
 The browser-stack gate and browser integration harness are removed.
 
 Post-merge is a different pipeline: one `Main Pipeline` run per merge — scans
@@ -56,6 +59,7 @@ and release together — covered in
 | **Build**                     | `build`                                                                                     | `tsup` ESM + CJS bundle                                                                                                                                                                                                                                                                                                | `lib/index.{mjs,cjs,d.ts,d.cts}` produced                                                                 |
 | **Memory**                    | `test:memory`                                                                               | Peak memory grows more than 10% against the merge base                                                                                                                                                                                                                                                                 | `.github/scripts/ci/memory-measure.sh` + [`memory-compare.sh`](#memory-regression-gate)                   |
 | **Decoupling**                | n/a (`scripts/decoupling-metrics/measure.mjs`)                                              | A new import cycle, a new `any`, a deleted canary or ESLint rule, or fan-out growing more than 10%                                                                                                                                                                                                                     | [`decoupling-compare.sh`](#decoupling-regression-gate)                                                    |
+| **Dependency review**         | n/a (job `Dependency Review` in `pr.yml`)                                                   | The PR adds a dependency with a moderate or higher advisory or a license outside the allowlist, or a `requirements-docs.txt` package scores below 3.0 on OpenSSF Scorecard and is not a documented exception. Runs on every PR, including one that changes only a manifest                                             | `.github/workflows/scripts/scorecard-hardfail.sh`                                                         |
 | **PR body compliance**        | n/a (server-side `actions/github-script`)                                                   | PR body missing one of the 3 mandatory sections (`## Why`, `## What`, `## Guideline compliance`)                                                                                                                                                                                                                       | `.github/workflows/pr-body-check.yml` — mirrored locally by [`npm run lint:pr-body`](pre-push.md)         |
 | **Cited paths**               | `lint:doc-paths`                                                                            | An agent doc or PR body cites a repo path that does not exist                                                                                                                                                                                                                                                          | `scripts/check-doc-paths.mjs` — see [Doc path gate](doc-paths.md)                                         |
 | **Plan refs**                 | `lint:plan-refs`                                                                            | An added line cites an ID from a local, uncommitted plan (item number, decision ID, task number or section mark); fixtures, captured pages, lockfiles and the generated changelog are skipped                                                                                                                          | `scripts/check-plan-refs.mjs` — runs in the pre-commit hook and in `pr-body-check.yml`                    |
@@ -118,20 +122,21 @@ unfinished step's `if`, and a step that names no status function means
 
 ## A push stays under the job limit
 
-BLUF: one push to a PR needs at most 14 runners at once before `Validate`
-(15 on an open event) and 17 after it. The account runs at most 20 jobs at
+BLUF: one push to a PR needs at most 15 runners at once before `Validate`
+(16 on an open event) and 17 after it. The account runs at most 20 jobs at
 once. After `Validate`, the count also rests on measured timing (below).
 `PushConcurrencyBound.test.ts` pins the count, so a PR that adds a job, a
 matrix leg or a PR-triggered workflow has to update it.
 
-- **`pr.yml`.** Once `Detect changes` ends, it starts 8 runners: Static
-  checks, the bash 3.2 (macOS) check, 3 Unit tests legs, Package & E2E
-  factory, E2E mocked and Dependency Review. `SonarCloud Scan` waits for all 3 Unit
-  tests legs, so it never adds to the peak.
+- **`pr.yml`.** Once `Detect changes` ends, it starts 9 runners: Static
+  checks, the PII denylist scan, the bash 3.2 (macOS) check, 3 Unit tests
+  legs, Package & E2E factory, E2E mocked and Dependency Review.
+  `SonarCloud Scan` waits for all 3 Unit tests legs, so it never adds to the
+  peak.
 - **Other workflows.** A push also starts CodeQL, Validate PR Title, PR Body
   Compliance and the Workflow Security Scan, one runner each. CodeQL runs one
   analysis job. GitHub adds 2 runs of its own: Copilot Code Review and GitHub
-  Advanced Security's Code scanning AI findings. 8 + 4 + 2 = 14.
+  Advanced Security's Code scanning AI findings. 9 + 4 + 2 = 15.
 - **Open events.** Dependabot Auto-Merge (`opened`) or Block Fork PRs
   (`opened`, `reopened`) adds 1 job; Dependabot's PRs never come from a
   fork, so both never run on one PR. `cache-cleanup.yml` runs only on
@@ -207,6 +212,9 @@ passes it and the local composites it calls.
 - **npm cache.** SonarCloud (in `pr.yml` and `sonarcloud.yml`) and the five
   E2E-real groups call `setup-node-deps` with `cache: 'false'`, so `npm ci`
   runs without the npm cache there. Jobs without secrets keep it.
+- **No install.** The `PII denylist scan` reads `PII_DENYLIST_KEY` and
+  installs nothing: it checks out, sets up Node without a cache and runs one
+  dependency-free script.
 - **Warm tokens.** Group C (OneZero, Pepper, PayBox) keeps each bank's
   long-term OTP token as GPG ciphertext in a `tokens-<Bank>-` cache, so most
   runs skip the SMS OTP. The `E2E Real C — token hand-off` job restores the
@@ -252,6 +260,9 @@ pins each leg to its gate's environment.
 - **CI tokens stay in the repository.** `GITHUB_TOKEN`, SonarCloud's
   `SONAR_*`, read on every PR, and release-please's `RELEASE_TOKEN`, read on
   `main`, need no approval by design.
+- **The PII denylist key** lives in `pii-denylist`, an environment without
+  reviewers: the `PII denylist scan` job runs on every PR, and only a job
+  that names the environment can read `PII_DENYLIST_KEY`.
 - **Owner setup.** In each of `e2e-real-group-a` … `e2e-real-group-e`, add
   required reviewers and store the group's secrets: its banks' credentials,
   `TOKEN_CACHE_KEY` in C, and a copy of each shared one — `OCI_DIAG_PAR_URL`
@@ -271,6 +282,32 @@ opens. The report is on the run's summary. One issue labelled
 `dev-tooling-watch` follows the last verdict written: open, with a link to
 that run, after `fail` or `error`, and closed after `pass` or `no-candidate`.
 See [Dependency updates](dependency-updates.md#the-dev-tooling-watch).
+
+## Which base a PR is compared against
+
+BLUF: a gate that diffs a pull request compares it with the first parent of
+the merge commit CI checks out, not with `pull_request.base.sha`.
+`PrDiffBaseGate.test.ts` pins this.
+
+- **Why.** CI checks out GitHub's test merge commit, whose parents are the
+  base branch tip and the PR head. `pull_request.base.sha` can lag that tip,
+  and a diff from it counts every commit merged to main since as the PR's own
+  change. That is how a lockfile bump merged in #921 failed docs staleness
+  on #923 until #923 was rebased.
+- **Resolved once per workflow.** `.github/scripts/ci/pr-diff-base.sh` runs
+  in `Detect changes`, which exports the result as `base_sha` to the Static
+  checks gates, decoupling included, and to the PII denylist scan.
+  `pr-body-check.yml` runs it again for its own gates.
+- **Only on the PR's merge commit.** The script takes the first parent only
+  when the checkout's second parent is the PR head. On any other checkout it
+  warns and uses `pull_request.base.sha`.
+- **Fails closed.** On a pull request with no full commit SHA to offer, it
+  fails: a gate handed an empty base diffs nothing and passes. Off a pull
+  request it outputs an empty base, and each gate keeps its own fallback.
+- **Staged scans get it as `BASE_SHA`.** With it empty, the PII and
+  plan-refs scans read the index instead, which is empty in CI, and pass.
+  Each CI step that runs one sets it to the resolved base.
+- **The memory gate** still checks out `pull_request.base.sha`.
 
 ## Static checks
 
@@ -305,12 +342,14 @@ push inside the account's concurrent-job limit.
   ran nowhere but the pre-commit hook, which a fresh clone does not install
   and `--no-verify` skips. They are foreground steps here now, each triggered
   at least as widely as what can break it; fixture PII and CodeRabbit filters
-  are dependency-free and run on every run. `Added lines carry no known real
-PII value` runs the staged-PII guard over the pull request's additions
-  (`BASE_SHA` = the base commit), bot PRs included. The pre-commit hook keeps
-  only fast, change-scoped and leak-preventing gates, and
-  `HookGatesInCi.test.ts` fails if a gate left in the hook has no step here.
-  See [Pre-commit hook](pre-commit.md).
+  are dependency-free and run on every run. The staged-PII guard runs in its
+  own `PII denylist scan` job over the pull request's additions, diffed from
+  the base in
+  [Which base a PR is compared against](#which-base-a-pr-is-compared-against).
+  Fork and Dependabot PRs get no `PII_DENYLIST_KEY`, so there it warns and
+  skips. The pre-commit hook keeps only fast, change-scoped and
+  leak-preventing gates, and `HookGatesInCi.test.ts` fails if a gate left in
+  the hook has no step in `pr.yml`. See [Pre-commit hook](pre-commit.md).
 - **Baseline tamper guards.** The cycle and layer-direction ratchets trust
   the working-tree baseline, so a PR could add a violation and its baseline
   entry together. Their guard steps fetch the PR base baseline and fail when

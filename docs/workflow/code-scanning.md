@@ -48,12 +48,22 @@ dependency license controls or the full-suite policy for critical updates.
 The local real-bank CI mirror pins an Ubuntu 26.04 x64 base by digest and
 reads Node from `.nvmrc`. This matches the OS family observed in hosted
 real-bank jobs, not their kernel, installed runner tools or Azure egress.
+The Node tarball is checked against a `SHASUMS256.txt` line pinned in the
+Dockerfile before it is unpacked. A `.nvmrc` bump must replace that line,
+copied from the new release once its `SHASUMS256.txt.asc` verifies against
+the [Node release keys](https://github.com/nodejs/release-keys);
+`src/Tests/Policy/CiMirrorNodeChecksum.test.ts` fails a pull request that
+moves one without the other. CI never builds this image, so a Dockerfile
+edit sets `ci_scripts` to run that suite.
 Build it without sending `.env` or private captures in the context:
 `tar -cf - .nvmrc package.json package-lock.json docker/Dockerfile.ci-mirror | docker build -f docker/Dockerfile.ci-mirror -t isbs-ci:latest -`.
 Run one bank with `bash docker/run-banks.sh Beinleumi`. Its exit code and
-summary use the container exit status, not historical pipeline log markers;
-`bash docker/test-run-banks.sh` checks both outcomes offline using a Docker
-stub and the same Bash 4+ required by the runner.
+summary use the container exit status, not historical pipeline log markers.
+Its trace logs under `docker/logs/` are private to the caller: the runner
+works under `umask 077` and closes that directory to mode 700, since `.env`
+may switch PII redaction off for real-bank runs.
+`bash docker/test-run-banks.sh` checks both outcomes and the private logs
+offline using a Docker stub and the same Bash 4+ required by the runner.
 When `.env` opts in with `FORENSIC_TRACE=true`, per-run diagnostics survive
 container removal under `docker/logs/<Bank>.runs/` in a private host directory.
 
@@ -71,14 +81,15 @@ for the terms and commercial licensing details.
 
 ## Why zizmor decides
 
-|                  | zizmor                                                                       | Scorecard                        |
-| ---------------- | ---------------------------------------------------------------------------- | -------------------------------- |
-| Scope            | purpose-built GitHub Actions auditor                                         | whole-project supply-chain score |
-| Runs             | PRs touching `.github/workflows/**` or `.github/actions/**`, and every merge | weekly cron + on demand          |
-| Blocking         | **yes** — `workflow-security.yml` fails on findings                          | no, SARIF only                   |
-| Understands `$/` | yes                                                                          | **no**                           |
+|                  | zizmor                                                                | Scorecard                        |
+| ---------------- | --------------------------------------------------------------------- | -------------------------------- |
+| Scope            | purpose-built GitHub Actions auditor                                  | whole-project supply-chain score |
+| Runs             | PRs touching `.github/{workflows,actions,zizmor}/**`, and every merge | weekly cron + on demand          |
+| Blocking         | **yes** — `workflow-security.yml` fails on findings                   | no, SARIF only                   |
+| Understands `$/` | yes                                                                   | **no**                           |
 
-`workflow-security.yml` pins `zizmor==1.30.0` and now fails the job on findings.
+`workflow-security.yml` installs zizmor from a hash-pinned lock and fails the
+job on findings.
 That takes **two** invocations, which is worth understanding before editing the
 workflow:
 
@@ -100,10 +111,16 @@ The version pin is deliberate too:
 - **`1.30.0`** — adds the `self-repository` audit, which is what validates our
   `$/` usage.
 
-Nothing watches that pin automatically: Dependabot has no ecosystem for
-`pipx install X==Y` inside a `run:` block. If it starts drifting badly, move to
-the SHA-pinned `zizmorcore/zizmor-action` or a `requirements.txt`, either of
-which Dependabot does track.
+The pin lives in `.github/zizmor/requirements.txt`, compiled with hashes from
+`requirements.in` and installed with
+`pip install --require-hashes --only-binary=:all:`, so a substituted archive
+fails the install instead of running. Dependabot's `pip` entry for
+`/.github/zizmor` proposes the bumps. The workflow's `pull_request` paths
+include `.github/zizmor/**`, so a bump runs the scan on the new version before
+it can merge, instead of first failing on main; it also sets `ci_scripts`, so
+the suite below runs too. To bump by hand, edit `requirements.in` and run
+`pip-compile --generate-hashes --output-file=requirements.txt requirements.in`
+inside `.github/zizmor/`.
 
 The `WSG-*` cases in `WorkflowSecurityGate.test.ts` pin all of this, because
 every part can be removed by a well-meaning edit without anything else going
@@ -254,7 +271,9 @@ carries a hash. The docs lock is generated from `requirements-docs.in` and
 installed with `pip install --require-hashes` in both `docs.yml` and `pr.yml`;
 `DocsDependencyPins.test.ts` fails if a requirement loses its hash or either
 workflow drops the flag. Regenerate the lock with `pip-compile --generate-hashes`;
-the docs build is its integration check.
+the docs build is its integration check. The zizmor lock under
+`.github/zizmor/` is installed the same way; see
+[Why zizmor decides](#why-zizmor-decides).
 
 ## Standing finding 1: 28 Scorecard `PinnedDependenciesID` alerts — filtered from the SARIF
 
@@ -462,10 +481,12 @@ poisoning in `mergeObject()` (low, `CVE-2026-93753`) has no upstream fix
 `jest` → `@jest/core` → `jest-config` merging the repository's own Jest
 configuration. Because no upstream patch exists yet, its alert is kept open to
 trace until `deepmerge` publishes a fix or `jest-config` drops it, while
-`minimatch` (`GHSA-g3hv-75wg-m249`) and `glob` (`GHSA-3g3m-2fjr-6pw4`) are
-resolved to patched releases (`^11.0.1` and `$glob`) via `package.json`
-`overrides` (`scripts/run-typedoc.mjs` shims `Minimatch.prototype.matchOne` for
-`typedoc` so `npm run docs` runs under `minimatch@11.0.5`).
+`minimatch` (`GHSA-g3hv-75wg-m249`, `GHSA-cf2h-pxjq-68xw`,
+`GHSA-hqmv-qgp3-jx75` and `GHSA-c859-jr93-m5j4`) and `glob`
+(`GHSA-3g3m-2fjr-6pw4`) are resolved to patched releases (`^11.0.8` and
+`$glob`) via `package.json` `overrides` (`scripts/run-typedoc.mjs` shims
+`Minimatch.prototype.matchOne` for `typedoc` so `npm run docs` runs under the
+locked `minimatch@11`).
 
 ## Standing finding 4: dev-scoped transitive alerts were auto-dismissed
 
@@ -615,7 +636,10 @@ changes too often to bind to this page, so the test guards it instead. When
 the pre-commit quality gates run, the docs-staleness hook flags this page if a
 bound file changes. The docs staleness step of the `Static checks` job in
 `pr.yml` runs the same check
-on every pull request that `is-bot-pr.cjs` does not exempt. Bot pull requests
+on every pull request that `is-bot-pr.cjs` does not exempt. It diffs from the
+merge commit's first parent, which `Detect changes` resolves, so a bound file
+changed on main after the pull request opened is not counted as its change.
+Bot pull requests
 are exempt through that predicate: Dependabot action bumps and release-please
 version bumps routinely touch bound files, and a bot cannot update this page.
 The predicate also exempts any same-repository branch named `dependabot/…` or

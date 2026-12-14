@@ -64,8 +64,8 @@ export interface IPhaseGFixture {
 const FIXTURE_FILENAME: Readonly<Record<PhaseGBank, string>> = {
   beinleumi: 'transactions_list_full.json',
   hapoalim: 'transactions_current_account.json',
-  isracard: 'GetTransactionsList_card5290.json',
-  amex: 'GetTransactionsList_card5290.json',
+  isracard: 'GetTransactionsList_card9999.json',
+  amex: 'GetTransactionsList_card9999.json',
   visacal: 'getCardTransactionsDetails_card1.json',
   max: 'getTransactionsAndGraphs_full.json',
   discount: 'lastTransactions_homePage.json',

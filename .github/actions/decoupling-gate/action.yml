@@ -13,8 +13,8 @@
 #
 # Runs as a background step of pr.yml's `static-checks` job. The caller
 # checks out with `fetch-depth: 0` (the base tree is a second worktree),
-# installs node_modules first, and sets `THRESHOLD_PCT` in the calling
-# step's `env:`, which the runner passes to every step below.
+# installs node_modules first, and sets `THRESHOLD_PCT` and `BASE_SHA` in
+# the calling step's `env:`, which the runner passes to every step below.
 name: Decoupling gate
 description: >-
   Measures the architecture of the PR and of its merge base with HEAD's copy
@@ -33,15 +33,13 @@ runs:
       run: node scripts/decoupling-metrics/measure.mjs . head head.json
     - name: Check out the merge base
       id: base_tree
-      env:
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
       shell: bash
       run: |
         set -euo pipefail
-        # The base SHA comes from the event rather than `HEAD^1`: if the PR
-        # is not cleanly mergeable there is no merge commit to take a first
-        # parent from, and that would silently compare against the wrong
-        # tree instead of failing loudly.
+        # BASE_SHA is the base pr.yml's `changes` job resolved: the merge
+        # commit's first parent only when HEAD's second parent is the PR
+        # head, so a checkout that is not this PR's merge commit is never
+        # measured against the wrong tree. Empty off a pull request.
         if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
           echo "::notice::Base commit ${BASE_SHA} is not available - skipping the comparison."
           exit 0

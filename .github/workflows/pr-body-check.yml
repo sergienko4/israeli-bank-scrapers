@@ -69,6 +69,16 @@ jobs:
             }
             core.info('PR body contains all mandatory sections ✓');
 
+      # The three diff gates below compare the PR with the base pr.yml's
+      # `changes` job resolves: the merge commit's first parent, not
+      # `pull_request.base.sha`, which can lag main. See pr-diff-base.sh.
+      - name: Resolve the diff base
+        id: base
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash .github/scripts/ci/pr-diff-base.sh
+
       # Lives here rather than in pr.yml because this workflow runs on every
       # PR unconditionally. In pr.yml the enclosing job is path-filtered, so a
       # breaking change arriving through an unfiltered path would skip the
@@ -79,7 +89,7 @@ jobs:
       # correctness requirement for consumers.
       - name: Breaking changes carry a migration note
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.base.outputs.base_sha }}
         run: node scripts/check-breaking-note.mjs
 
       # Plan files stay local, so an item number, decision ID, task number
@@ -89,7 +99,7 @@ jobs:
       # carriers, and the pre-commit hook skips most gates for them.
       - name: Added lines cite no local planning IDs
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.base.outputs.base_sha }}
         run: npm run lint:plan-refs
 
       # Agent-facing docs cite repo-root-relative paths. CLAUDE.md is loaded
@@ -127,5 +137,5 @@ jobs:
       - name: Cited paths in PR body resolve
         if: steps.stage-body.outputs.skip != 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.base.outputs.base_sha }}
         run: node scripts/check-doc-paths.mjs --diff-base "$BASE_SHA" pr-body-ci.md

@@ -2,9 +2,9 @@
  * Docs dependency pin gate.
  *
  * <p>The scheduled OpenSSF Scorecard scan raises `PinnedDependenciesID` for
- * every `pip install` that is not hash-pinned. The docs job is the only
- * Python consumer in the repository, and it installs
- * `requirements-docs.txt` in two workflows. Hash-pinning the lock and
+ * every `pip install` that is not hash-pinned. The docs job installs
+ * `requirements-docs.txt` in two workflows; the zizmor lock is pinned by
+ * `WorkflowSecurityGate.test.ts`. Hash-pinning the lock and
  * installing it with `--require-hashes --only-binary=:all:` closes the gap:
  * hashes bind the selected archives, and binary-only stops a compromised index
  * from substituting a source build with unhashed build tooling.
@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parse } from 'yaml';
 
-import ScraperError from '../../Scrapers/Base/ScraperError.js';
+import { directLockPins, logicalRequirements, pinsOf } from '../Helpers/PipLock.js';
 
 const THIS_FILE = fileURLToPath(import.meta.url);
 const THIS_DIR = dirname(THIS_FILE);
@@ -49,79 +49,6 @@ interface IWorkflowJob {
 /** Parsed workflow document. */
 interface IWorkflowDoc {
   readonly jobs?: Readonly<Record<string, IWorkflowJob>>;
-}
-
-/**
- * Join continuation lines into one logical requirement per package.
- * @param raw - Requirements file text.
- * @returns Logical requirement lines, without comments or blank lines.
- */
-function logicalRequirements(raw: string): readonly string[] {
-  const lines = raw
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(line => line.length > 0 && !line.startsWith('#'));
-  const logical: string[] = [];
-  let current = '';
-  for (const line of lines) {
-    const isContinuation = line.endsWith('\\');
-    const part = isContinuation ? line.slice(0, -1).trimEnd() : line;
-    current = current.length > 0 ? `${current} ${part}` : part;
-    if (!isContinuation) {
-      logical.push(current);
-      current = '';
-    }
-  }
-  if (current.length > 0) logical.push(current);
-  return logical;
-}
-
-/**
- * Read one exact `name==version` pin.
- * @param requirement - Logical requirement line.
- * @returns Lowercase package name and version.
- * @throws When the line is not an exact pin, so a range cannot hide a stale lock.
- */
-function pinOf(requirement: string): readonly [string, string] {
-  const match = /^([\w.-]+)==(\S+)/.exec(requirement);
-  if (match === null) throw new ScraperError(`not an exact pin: ${requirement}`);
-  const name = match[1];
-  const version = match[2];
-  const normalized = name.toLowerCase();
-  return [normalized, version];
-}
-
-/**
- * Map every pinned package to its version.
- * @param raw - Requirements file text.
- * @returns Lowercase package name → pinned version.
- */
-function pinsOf(raw: string): ReadonlyMap<string, string> {
-  const pins = new Map<string, string>();
-  for (const requirement of logicalRequirements(raw)) {
-    const [name, version] = pinOf(requirement);
-    pins.set(name, version);
-  }
-  return pins;
-}
-
-/**
- * Direct packages the lock annotates with `-r requirements-docs.in`.
- * Transitive-only packages are deliberately excluded.
- * @param raw - Generated lock text.
- * @returns Lowercase direct package name → pinned version.
- */
-function directLockPins(raw: string): ReadonlyMap<string, string> {
-  const pins = new Map<string, string>();
-  const blocks = raw.split(/\n(?=[\w.-]+==)/);
-  for (const block of blocks) {
-    if (!/#\s+(?:via\s+)?-r requirements-docs\.in/.test(block)) continue;
-    const header = block.split(/\r?\n/).find(line => /^[\w.-]+==/.test(line));
-    if (header === undefined) continue;
-    const [name, version] = pinOf(header);
-    pins.set(name, version);
-  }
-  return pins;
 }
 
 /**
@@ -207,7 +134,7 @@ describe('docs dependency pins', () => {
     const inputRaw = readFileSync(REQUIREMENTS_INPUT, 'utf8');
     const lockRaw = readFileSync(REQUIREMENTS, 'utf8');
     const inputPins = pinsOf(inputRaw);
-    const directPins = directLockPins(lockRaw);
+    const directPins = directLockPins(lockRaw, 'requirements-docs.in');
     expect(directPins.size).toBe(inputPins.size);
     for (const [name, version] of inputPins) {
       const lockedVersion = directPins.get(name);

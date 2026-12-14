@@ -148,15 +148,25 @@ jobs:
       # Use `needs.validate.outputs.<name>` from downstream jobs (validate re-emits these).
       trusted_event: ${{ steps.gate.outputs.trusted_event }}
       real_gates_enabled: ${{ steps.gate.outputs.real_gates_enabled }}
+      # The commit this pull request is compared with: the merge commit's
+      # first parent, not `pull_request.base.sha`, which can lag main.
+      # Empty on a manual run. See pr-diff-base.sh.
+      base_sha: ${{ steps.base.outputs.base_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Resolve the diff base
+        id: base
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash .github/scripts/ci/pr-diff-base.sh
       - name: Detect changed file groups
         id: changes
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ steps.base.outputs.base_sha }}
         run: bash .github/scripts/ci/detect-changes.sh
       - name: Compute gate booleans
         id: gate
@@ -298,13 +308,14 @@ jobs:
         uses: $/.github/actions/decoupling-gate
         env:
           THRESHOLD_PCT: '10'
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
       - name: Docs staleness canary
         if: github.event_name == 'pull_request' && steps.bot.outputs.skip != 'true'
         background: true
         timeout-minutes: 10
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
         run: bash .github/scripts/ci/docs-staleness.sh
 
       # `deps` is here, not just `full_suite`, because a lint-rule bump lands
@@ -382,7 +393,7 @@ jobs:
       - name: Compatibility versions are released or unreleased
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha || 'origin/main' }}
         run: node scripts/check-compatibility-versions.mjs --base "$BASE_SHA"
 
       # The Node range we advertise and the range we test drift apart in four
@@ -482,7 +493,7 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && (github.event_name == 'pull_request' && needs.changes.outputs.pipeline_ts == 'true') }}
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
         run: bash .github/scripts/ci/docs-coverage.sh
 
       - name: CI scripts smoke test
@@ -527,7 +538,7 @@ jobs:
       - name: Cycle baseline tamper-guard
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && (github.event_name == 'pull_request' && needs.changes.outputs.src == 'true') }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           base_file="${RUNNER_TEMP}/base-cycles-baseline.json"
@@ -543,7 +554,7 @@ jobs:
       - name: Layer-direction baseline tamper-guard
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && (github.event_name == 'pull_request' && (needs.changes.outputs.src == 'true' || needs.changes.outputs.ci_scripts == 'true')) }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: bash .github/scripts/ci/layer-direction-baseline-guard.sh
 
@@ -577,7 +588,7 @@ jobs:
       - name: Dead-code baseline tamper-guard
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && (github.event_name == 'pull_request' && needs.changes.outputs.src == 'true') }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           base_file="${RUNNER_TEMP}/base-dead-code-baseline.json"
@@ -609,13 +620,6 @@ jobs:
       - name: Fixture PII
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: npm run lint:fixtures-pii
-      # The hook scans the staged index; this scans the PR's additions, so a
-      # commit made with the hook skipped is still checked. Bot PRs included.
-      - name: Added lines carry no known real PII value
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' && (github.event_name == 'pull_request') }}
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: npm run lint:pii-staged
       # Runs on every PR: adding a file under a path some filter already
       # reaches can trip it without touching `.coderabbit.yaml`.
       - name: CodeRabbit filters skip only generated output
@@ -627,6 +631,52 @@ jobs:
 
       - name: Wait for the background gates
         wait-all:
+
+  # ──────────────────────────────────────────────────────────────
+  # The PR's additions against the PII denylist.
+  #
+  # The hook scans the staged index; this scans the PR's additions, so
+  # a commit made with the hook skipped is still checked. The list holds
+  # keyed digests, so the job reads PII_DENYLIST_KEY. A job that reads a
+  # secret restores no cache and names an environment
+  # (SecretJobCacheGate, SecretJobEnvironmentGate), which is why this is
+  # not a step of `Static checks`: that job restores the npm and pip
+  # caches. It installs nothing; the scan needs only git and Node.
+  #
+  # A fork or Dependabot PR gets no secret, so the scan warns and skips
+  # there. On any other PR a missing or wrong key fails the job.
+  #
+  # Required repo setup: the `pii-denylist` environment, without
+  # reviewers, holding the PII_DENYLIST_KEY secret.
+  # ──────────────────────────────────────────────────────────────
+  pii-scan:
+    name: PII denylist scan
+    needs: changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: pii-denylist
+      deployment: false
+    timeout-minutes: 5
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Added lines carry no known real PII value
+        env:
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
+          PII_DENYLIST_KEY: ${{ secrets.PII_DENYLIST_KEY }}
+          PII_DENYLIST_KEY_REQUIRED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
+        run: npm run lint:pii-staged
 
   # ──────────────────────────────────────────────────────────────
   # The gate scripts' bash-3.2 claim, actually exercised.
@@ -1111,6 +1161,7 @@ jobs:
     needs:
       - changes
       - static-checks
+      - pii-scan
       - portability-macos
       - unit-tests
       - package-factory
@@ -2134,10 +2185,13 @@ jobs:
     # Depends on `changes`, NOT `validate`. This is a manifest-diff security
     # scan — it needs no build output, and coupling it to `validate` would let
     # an unrelated gate failure suppress a dependency-security check.
+    # It reads no `changes` output: a PR that edits only a manifest or
+    # requirements-docs.txt sets no `src` flag, yet it is exactly the PR that
+    # brings in a new dependency, and the action diffs the manifests itself.
+    # `needs: changes` stays for ordering only: PushConcurrencyBound.test.ts
+    # counts this job among the runners that start when `changes` ends.
     needs: changes
-    if: >-
-      github.event_name == 'pull_request' &&
-      needs.changes.outputs.src == 'true'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true

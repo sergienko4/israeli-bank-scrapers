@@ -20,11 +20,14 @@ The hook spawns each gate as a background process and `wait`s for them all.
 Cache key per gate is `git write-tree` (the SHA of the staged tree); when the
 same SHA passes a gate, the next commit on the same content set skips it. The
 cache is off while tracked files have unstaged changes. `eslint`, `biome`,
-`architecture` and `plan-refs` are never cached: they read the staged file list
-or additions, which depend on `HEAD` as well as on the staged tree.
+`architecture`, `pii-staged` and `plan-refs` are never cached: they read the
+staged file list or additions, which depend on `HEAD` as well as on the staged
+tree.
 
-A commit that stages no source file — only docs, workflows, `.json`/`.yml`
-config or dotfiles — skips this phase and runs only `plan-refs`.
+A commit that stages no source file — only docs, workflows, dotfiles, or
+`.json`/`.yml` files such as config and fixtures — skips Prettier and gates 1–5.
+It still runs gates 6–8, the leak gates, uncached: a leak is likeliest to
+arrive in exactly these files.
 
 | # | Gate | Hook label | What it runs |
 |---|---|---|---|
@@ -43,8 +46,8 @@ run sees.
 
 ## What runs only in CI
 
-Every gate below runs in the `Static checks` or `Package & E2E factory` job of
-[`pr.yml`](ci.md) on every pull request it can affect.
+Every gate below runs in the [`pr.yml`](ci.md) job named beside it, on every
+pull request it can affect.
 `HookGatesInCi.test.ts` also fails if a gate left in the hook has no CI step.
 
 | Gate | CI step |
@@ -52,7 +55,7 @@ Every gate below runs in the `Static checks` or `Package & E2E factory` job of
 | Full ESLint over `src`, Prettier check, both type checks | `Static checks` |
 | Restricted-syntax guardrails, architectural canaries, guideline coverage | `Static checks` |
 | Dead code, test duplication, Jest scopes, CodeRabbit filters, Node support | `Static checks` |
-| PII on the pull request's additions (`lint:pii-staged` with `BASE_SHA`) | `Static checks` |
+| PII on the pull request's additions (`lint:pii-staged` with `BASE_SHA`) | `PII denylist scan` |
 | npm audit, docs coverage, docs staleness, docs strict build, links | `Static checks` |
 | `tsup` build, public API surface, package exports | `Package & E2E factory` |
 | Unit, policy, mocked E2E and coverage suites | `Unit tests`, `E2E mocked` |
@@ -81,7 +84,7 @@ The summary at the end names every failing gate. Detail logs are written to
 | Gate | Role |
 |---|---|
 | `tsc` + `eslint` + `biome` + `architecture` + `cycles` | Fast feedback on the files you changed: type errors, rule violations, layer reach-throughs and import cycles are the commonest breaks |
-| `fixtures-pii` + `pii-staged` + `plan-refs` | A leak cannot be taken back once pushed, so these stop it before it enters history. CI runs them again over the whole pull request |
+| `fixtures-pii` + `pii-staged` + `plan-refs` | A leak cannot be taken back once pushed, so these stop it before it enters history, on every commit, even one that stages no source file. CI runs them again over the whole pull request |
 
 ### Privacy gates
 
@@ -93,7 +96,13 @@ The summary at the end names every failing gate. Detail logs are written to
     - a client IP, plain or embedded in a bot-manager token
 - It reports at most 15 CRITICAL or HIGH hits per fixture, and counts any further hits.
 - Each hit shows only its rule, severity, line:column and match length, never the matched text, because the hook keeps its output in `.pre-commit-output.log`.
-- `pii-staged` fails when any staged file re-adds a known scrubbed value from the hashed denylist. In CI the same script scans the pull request's additions.
+- `pii-staged` fails when any staged file re-adds a known scrubbed value. The list, `scripts/pii-denylist.hmac-sha256`, holds keyed HMAC-SHA256 digests, so nobody can test guesses against it without the key.
+- It checks the name of every added, copied or renamed file too: each run of 4 or more digits in the path, such as a card suffix in a fixture's name. A path in its report shows every listed run as `*`s.
+- It reads `git diff`, as `plan-refs` does, with each output setting a user can change pinned, so no local colour, external diff, textconv driver, prefix or path quoting can hide an added line or misname its file. Like `plan-refs`, it takes a `+++ b/` line for a file name only in a file's header, so an added line that opens with `++` is still scanned.
+- A list line it cannot read, a list with no digest, or one without exactly one `key-check:` line fails the gate rather than shrinking the list.
+- The key comes from `PII_DENYLIST_KEY` or `~/.config/israeli-bank-scrapers/pii-denylist.key`. With neither, the hook prints a ⚠️ line and skips the gate rather than reporting a pass. A key that does not match the list's `key-check:` line fails the gate.
+- A value is added with the recipe in the list's header. Its `newEntry` refuses a missing key, or one that does not match the `key-check:` line, because an entry made under it would never match.
+- In CI the `PII denylist scan` job runs the same script over the pull request's additions, with the key from the `pii-denylist` environment. A missing key fails it on a pull request from this repository; a Dependabot pull request gets no secret, so there it warns and skips.
 
 ## Skipping the hook (don't)
 

@@ -64,6 +64,7 @@ const DYNAMIC_RUNS = 2;
 /** `pr.yml` jobs that need only `changes`, with the runners each starts. */
 const LEVEL_1_RUNNERS = {
   'static-checks': 1,
+  'pii-scan': 1,
   'portability-macos': 1,
   'unit-tests': 3,
   'package-factory': 1,

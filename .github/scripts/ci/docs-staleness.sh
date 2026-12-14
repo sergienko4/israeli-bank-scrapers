@@ -8,9 +8,9 @@
 # with the code they describe".
 #
 # Inputs (env):
-#   BASE_SHA   — merge-base on the PR target branch (CI mode) OR
-#                the base commit to diff staged content against
-#                (local mode, see STAGE_MODE).
+#   BASE_SHA   — in CI, the merge commit's first parent (see
+#                pr-diff-base.sh); locally, the base commit to diff
+#                staged content against (see STAGE_MODE).
 #   BASE_REF   — informational; printed in the failure message.
 #   STAGE_MODE — when '1', diff STAGED content (git diff --cached)
 #                against BASE_SHA instead of BASE_SHA..HEAD. Use

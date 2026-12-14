@@ -5,8 +5,8 @@
  * `typedoc@0.28.20` (`dist/node-utils.js:328`) calls `mini.matchOne(childPath, row, true)`
  * during `expandGlobs()`, which `minimatch@11` made a private `#matchOne` method in favor
  * of `mini.match(path, partial)`. Defining `Minimatch.prototype.matchOne` before loading
- * TypeDoc keeps `npm run docs` working while preserving `minimatch@11.0.5` across the
- * lockfile for Dependabot alert #62 (`GHSA-g3hv-75wg-m249`).
+ * TypeDoc keeps `npm run docs` working while the `overrides` entry holds a patched
+ * `minimatch@11` across the lockfile (Dependabot alerts #62 and #64-#66).
  */
 
 import { readFileSync } from 'node:fs';

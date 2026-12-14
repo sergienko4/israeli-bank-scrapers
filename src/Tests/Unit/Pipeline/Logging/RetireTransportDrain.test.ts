@@ -877,4 +877,27 @@ describe('unsupported thread-stream layout fallback', () => {
       recorder.restore();
     }
   });
+
+  it('[RTC-12] a flush acknowledgement that arrives after the watchdog settled is ignored', () => {
+    jest.useFakeTimers();
+    const recorder = captureWarnings();
+    const probe = makeFlushProbe();
+    const flushSpy = jest.spyOn(probe.stream, 'flush');
+    try {
+      retireStream(probe.stream, false, SHORT_WATCHDOG_MS);
+      // Run the queued drain turn: the fallback flush is now pending.
+      jest.advanceTimersByTime(0);
+      expect(flushSpy).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(SHORT_WATCHDOG_MS);
+      const didSettleAgain = probe.acknowledge();
+      expect(didSettleAgain).toBe(false);
+      const terminations = probe.terminateCalls();
+      expect(terminations).toBe(1);
+      const timedOut = ['superseded log transport failed while draining: worker drain timed out'];
+      expect(recorder.warnings).toEqual(timedOut);
+    } finally {
+      recorder.restore();
+      jest.useRealTimers();
+    }
+  });
 });
