@@ -7,7 +7,7 @@ balances from the authenticated session; it does not execute a DOM walk.
 |                 |                                                                                                                                                                                                                                                                                                                                               |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Always-on?**  | All banks                                                                                                                                                                                                                                                                                                                                     |
-| **Owner slots** | `scrape`, `balanceResolution`                                                                                                                                                                                                                                                                                                                 |
+| **Owner slots** | `scrape`                                                                                                                                                                                                                                                                                                                                      |
 | **Source**      | [`ApiDirectScrapePhase.ts`](https://github.com/sergienko4/israeli-bank-scrapers/blob/{{BRANCH}}/src/Scrapers/Pipeline/Phases/ApiDirectScrape/ApiDirectScrapePhase.ts) + [`ApiDirectScrapeSteps.ts`](https://github.com/sergienko4/israeli-bank-scrapers/blob/{{BRANCH}}/src/Scrapers/Pipeline/Phases/ApiDirectScrape/ApiDirectScrapeSteps.ts) |
 
 ## Sub-step contract
@@ -17,7 +17,7 @@ balances from the authenticated session; it does not execute a DOM walk.
 | `.pre`    | Read `IApiDirectScrapeShape` from the bank's `PipelineDescriptor`: per-account txn query + per-account balance query + extractors.                                                                                                                                                                                                                                        |
 | `.action` | For each `accountId`, run `fetchAccountTransactions` (calls the txn endpoint, extracts via the bank's `txnExtract`) + `fetchBalance` (calls the balance endpoint, extracts via `balanceExtract`, returning an `IBalanceOutcome` that records whether the value is real or a `fallbackOnFail` mask). Per-account `balance` lands on `scrape.accounts[i].balance` directly. |
 | `.post`   | Forensic audit — emits the per-account `--- Account <masked> \| <N> txns ---` line via `logForensicAudit`, then runs the optional **result guard** (see below).                                                                                                                                                                                                           |
-| `.final`  | **Emit `balanceResolution` from `scrape.accounts`** — records known per-account balances for `PipelineResult`; unknown balances remain unknown.                                                                                                                                                                                                                           |
+| `.final`  | Logs the stage and hands the context on unchanged — each account already carries its own balance, and an unknown balance stays unknown.                                                                                                                                                                                                                                   |
 
 ## HTTP session continuity
 
@@ -30,14 +30,12 @@ The FIBI-group banks use their online origins (`online.fibi.co.il`,
 API-DIRECT-CALL's SSO steps keep the portal-shell `authorization` through
 `sessionCarry`. There is no separate browser/session-discovery phase.
 
-## .final — Emit balanceResolution from scrape.accounts
+## .final — Hand each account on with its own balance
 
-The final stage collects each known account balance into the shared
-resolution map. It does not turn an absent balance into zero. Per-card
-balances remain attached to their account/card records.
-
-`PipelineResult.combineWithBalance` reads `ctx.balanceResolution` when
-building the public account results.
+The final stage changes nothing. Each account already carries the balance
+the action put on its own record, and `PipelineResult` returns it as-is: two
+accounts that share a number keep their own balances, and an account with
+no balance keeps none rather than reporting zero.
 
 See [Account and card balances](../architecture/balance-resolve.md) for
 the current account/card semantics and unknown-balance behavior.

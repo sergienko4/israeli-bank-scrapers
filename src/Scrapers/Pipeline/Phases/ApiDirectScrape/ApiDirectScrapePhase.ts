@@ -12,7 +12,6 @@
  */
 
 import logForensicAudit from '../../Mediator/Scrape/ForensicAuditAction.js';
-import { some } from '../../Types/Option.js';
 import type {
   IActionContext,
   IPipelineContext,
@@ -86,22 +85,19 @@ class ApiDirectScrapePhase extends BasePhase {
   }
 
   /**
-   * FINAL stage — emit `ctx.balanceResolution` directly from the
-   * per-account balances the bank's IApiDirectScrapeShape already
-   * populated on `scrape.accounts[i].balance`. PipelineResult reads
-   * the single balanceResolution source.
+   * FINAL stage — log it and hand the context on unchanged. Each account
+   * already carries the balance the scrape put on its own record.
    *
    * @param _ctx - Unused incoming context.
    * @param input - Pipeline context after .post.
-   * @returns Input + balanceResolution committed.
+   * @returns Input unchanged.
    */
   public final(
     _ctx: IPipelineContext,
     input: IPipelineContext,
   ): Promise<Procedure<IPipelineContext>> {
     input.logger.debug({ phase: this.name, message: 'api-direct-scrape.final' });
-    const next = emitBalanceResolutionFromScrape(input);
-    return Promise.resolve(next);
+    return this.passThrough(input);
   }
 }
 
@@ -141,57 +137,6 @@ function summarizeScrapeForGuard(scrape: IScrapeState): IApiDirectScrapeGuardSum
   const observed = scrape.observedCaveats;
   const evidence = observed === undefined ? {} : { observedCaveats: observed };
   return { accountCount, totalTxns, balanceDegraded: hasDegraded, ...evidence };
-}
-
-/**
- * Build the balanceResolution map (if scrape state is present) and
- * commit it to the context. Hoisted out of the class so `this` is
- * not implicated (class-methods-use-this).
- *
- * @param input - Pipeline context after .post.
- * @returns Procedure wrapping input + balanceResolution committed.
- */
-function emitBalanceResolutionFromScrape(input: IPipelineContext): Procedure<IPipelineContext> {
-  if (!input.scrape.has) return succeed(input);
-  const balanceResolution = buildBalanceMapFromScrape(input.scrape.value);
-  const next = { ...input, balanceResolution: some(balanceResolution) };
-  return succeed(next);
-}
-
-/**
- * Build the per-account balance map from the api-direct shape's own
- * per-account balance fields. One entry per `accounts[i].accountNumber`
- * **whose `balance` is a real number** — missing balances are skipped so
- * PipelineResult's downstream lookup keeps the scrape-time balance,
- * distinguishing "unknown" from a real zero. Default-deny per
- * coding-principle-guidlines §4.
- *
- * @param scrape - Scrape state populated by the api-direct action.
- * @returns Per-account balance map (only known balances).
- */
-function buildBalanceMapFromScrape(scrape: IScrapeState): ReadonlyMap<string, number> {
-  const out = new Map<string, number>();
-  for (const acc of scrape.accounts) commitIfKnownBalance(out, acc);
-  return out;
-}
-
-/**
- * Hoisted helper so {@link buildBalanceMapFromScrape} stays at depth 1
- * (max-depth lint rule). Only commits when `acc.balance` is a real
- * number; missing balances are skipped so PipelineResult keeps the
- * account's own scrape-time balance.
- *
- * @param out - Balance map being built.
- * @param acc - Scrape account record.
- * @returns True when the entry was committed.
- */
-function commitIfKnownBalance(
-  out: Map<string, number>,
-  acc: IScrapeState['accounts'][number],
-): boolean {
-  if (typeof acc.balance !== 'number') return false;
-  out.set(acc.accountNumber, acc.balance);
-  return true;
 }
 
 /**

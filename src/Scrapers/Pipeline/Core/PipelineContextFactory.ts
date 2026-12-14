@@ -11,10 +11,7 @@ import { resolveApiMediator } from './ApiMediatorWiring.js';
 import type { IPipelineDescriptor } from './PipelineDescriptor.js';
 
 /** Context fields every phase output starts without. */
-type EmptySlots = Pick<
-  IPipelineContext,
-  'windowEnd' | 'scrape' | 'durableAuth' | 'balanceResolution'
->;
+type EmptySlots = Pick<IPipelineContext, 'windowEnd' | 'scrape' | 'durableAuth'>;
 
 /**
  * Resolve DI dependencies for the initial context.
@@ -42,7 +39,6 @@ function emptySlots(): EmptySlots {
     windowEnd: none(),
     scrape: none(),
     durableAuth: none(),
-    balanceResolution: none(),
   };
 }
 

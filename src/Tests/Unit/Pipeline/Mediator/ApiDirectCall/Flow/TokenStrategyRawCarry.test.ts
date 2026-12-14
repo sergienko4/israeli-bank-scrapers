@@ -1,15 +1,16 @@
 /**
  * Raw carry warm start through the token strategy: a new `v1.` token is
  * opened and its raw value seeded; a legacy raw token is still accepted; a
- * token minted for another bank is refused and the cold flow runs instead.
+ * token minted for another bank is refused and the cold flow runs instead. A
+ * bound token whose envelope fails or would not fit publishes nothing, logging
+ * why — never the bare value, at any log level.
  */
+
+import { jest } from '@jest/globals';
 
 import { CompanyTypes } from '../../../../../../Definitions.js';
 import type { IApiDirectCallConfig } from '../../../../../../Scrapers/Pipeline/Mediator/ApiDirectCall/ConfigContracts/index.js';
-import {
-  createTokenStrategyFromConfig,
-  type IConfigTokenStrategy,
-} from '../../../../../../Scrapers/Pipeline/Mediator/ApiDirectCall/Flow/Lifecycle/TokenStrategyFromConfig.js';
+import type { IConfigTokenStrategy } from '../../../../../../Scrapers/Pipeline/Mediator/ApiDirectCall/Flow/Lifecycle/TokenStrategyFromConfig.js';
 import {
   decodeRawCarry,
   encodeRawCarry,
@@ -21,6 +22,32 @@ import { succeed } from '../../../../../../Scrapers/Pipeline/Types/Procedure.js'
 import { assertOk } from '../../../../../Helpers/AssertProcedure.js';
 import { makeJwtExpiringIn, makeJwtExpiringInWithClaims } from '../../../../../Helpers/Jwt.js';
 import { type IApiPostCapture, makeStubMediator } from './StubMediator.js';
+
+/** Logger shared by the modules under test and the assertions. */
+const LOG = {
+  trace: jest.fn(),
+  debug: jest.fn(),
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+};
+
+jest.unstable_mockModule('../../../../../../Scrapers/Pipeline/Logging/Debug.js', async () => ({
+  ...(await import('../../../../../../Scrapers/Pipeline/Logging/BankContext.js')),
+  /**
+   * Every module derives its logger from `import.meta.url`.
+   * @returns The shared mock logger.
+   */
+  getDebug: (): typeof LOG => LOG,
+  /**
+   * Legacy entry point, present so the mock covers the module's surface.
+   * @returns The shared mock logger.
+   */
+  getDebugByName: (): typeof LOG => LOG,
+}));
+
+const STRATEGY =
+  await import('../../../../../../Scrapers/Pipeline/Mediator/ApiDirectCall/Flow/Lifecycle/TokenStrategyFromConfig.js');
 
 const WARM_STEP_TAG: WKUrlGroup = 'auth.assert';
 const HINT = CompanyTypes.VisaCal;
@@ -35,6 +62,23 @@ const CTX = { companyId: HINT } as unknown as IPipelineContext;
 beforeAll((): void => {
   registerWkUrl(WARM_STEP_TAG, HINT, 'https://example.test/api/raw-carry');
 });
+
+beforeEach((): void => {
+  const levels = Object.values(LOG);
+  levels.forEach((level): void => {
+    level.mockClear();
+  });
+});
+
+/**
+ * Every call the mock logger received, at any level.
+ * @returns The calls as JSON text.
+ */
+function loggedAtAnyLevel(): string {
+  const levels = Object.values(LOG);
+  const calls = levels.flatMap((level): unknown[] => level.mock.calls);
+  return JSON.stringify(calls);
+}
 
 /**
  * A carry warm start bound to the test provider and user.
@@ -88,7 +132,7 @@ function rawJwtConfig(): IApiDirectCallConfig {
  * @returns The config-driven token strategy.
  */
 function makeStrategy(config: IApiDirectCallConfig = rawConfig()): IConfigTokenStrategy {
-  const built = createTokenStrategyFromConfig({ config });
+  const built = STRATEGY.createTokenStrategyFromConfig({ config });
   assertOk(built);
   return built.value;
 }
@@ -216,7 +260,7 @@ describe('raw carry warm start through the strategy', () => {
     expect(captures).toHaveLength(1);
   });
 
-  it('publishes a legacy raw value when the envelope would not fit', async () => {
+  it('publishes nothing, never the bare value, when the envelope would not fit', async () => {
     const raw = makeJwtExpiringInWithClaims(3600, { pad: 'x'.repeat(9_300) });
     const encoded = await encodeRawCarry(
       { provider: PROVIDER, accounts: [USER], tagKey: PASSWORD },
@@ -231,7 +275,25 @@ describe('raw carry warm start through the strategy', () => {
     const fresh = await strategy.primeFresh(bus, CTX, { username: USER, password: PASSWORD });
     assertOk(fresh);
     const published = strategy.getLatestLongTermToken();
-    expect(published).toBe(raw);
+    const warned = JSON.stringify(LOG.warn.mock.calls);
+    const logged = loggedAtAnyLevel();
+    expect(published).toBe('');
+    expect(warned).toContain('warm start export skipped: over maxTokenChars');
+    expect(logged).not.toContain(raw);
+  });
+
+  it('publishes nothing, never the bare value, when no account binds the token', async () => {
+    const strategy = makeStrategy();
+    const captures: IApiPostCapture[] = [];
+    const bus = makeStubMediator({ responses: [succeed({ hash: MINTED })], captures });
+    const fresh = await strategy.primeFresh(bus, CTX, { username: ' ', password: PASSWORD });
+    assertOk(fresh);
+    const published = strategy.getLatestLongTermToken();
+    const warned = JSON.stringify(LOG.warn.mock.calls);
+    const logged = loggedAtAnyLevel();
+    expect(published).toBe('');
+    expect(warned).toContain('warm start export skipped: no account to bind the token to');
+    expect(logged).not.toContain(MINTED);
   });
 
   it('clears a previous bound token when the replacement does not fit', async () => {

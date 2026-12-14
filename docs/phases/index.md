@@ -12,10 +12,10 @@ launches a browser, so the old navigation and DOM-scrape phases
 DASHBOARD, SCRAPE, BALANCE-RESOLVE, TERMINATE) have been removed from
 the codebase.
 
-| Phase                                     | One-line role                                                                                                  |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [API-DIRECT-CALL](api-direct-call.md)     | Login + OTP over the bank's JSON API                                                                           |
-| [API-DIRECT-SCRAPE](api-direct-scrape.md) | Shape-driven walk (accounts + balances + transactions) — no navigation; `.final` emits `ctx.balanceResolution` |
+| Phase                                     | One-line role                                                                                                |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| [API-DIRECT-CALL](api-direct-call.md)     | Login + OTP over the bank's JSON API                                                                         |
+| [API-DIRECT-SCRAPE](api-direct-scrape.md) | Shape-driven walk (accounts + balances + transactions) — no navigation; each account carries its own balance |
 
 ```mermaid
 flowchart LR

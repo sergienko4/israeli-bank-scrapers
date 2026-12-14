@@ -125,5 +125,5 @@ function isRunAborted(): boolean {
   return signal !== false && signal.aborted;
 }
 
-export type { IRunTrace };
+export type { IRunScope, IRunTrace };
 export { currentAbortSignal, currentRunScope, isRunAborted, noteRunLogFile, openRunScope };

@@ -6,7 +6,7 @@
  */
 
 import type { Procedure } from '../../../../Types/Procedure.js';
-import { isOk, succeed } from '../../../../Types/Procedure.js';
+import { isOk } from '../../../../Types/Procedure.js';
 import type { ICarryWarmStart } from '../../ConfigContracts/index.js';
 import { isJwtFresh } from '../../Jwt/GenericJwtClaims.js';
 import { MAX_ACCESS_TOKEN_CHARS } from '../../PersistentAuthStateRules.js';
@@ -135,34 +135,21 @@ function seededRaw(args: IWarmRunArgs, warm: ICarryWarmStart, raw: string): Warm
 }
 
 /**
- * The token a bound export publishes: the envelope when it fits, else the raw
- * value it wraps.
- * @param encoded - The encoded envelope, or its rejection.
- * @param raw - The flow's long-term token.
- * @param credsField - Creds field the token is stored under.
- * @returns The published token, or '' when it does not fit.
- */
-function publishedRaw(encoded: Procedure<string>, raw: string, credsField: string): string {
-  const limit = { credsField, maxTokenChars: MAX_ACCESS_TOKEN_CHARS };
-  if (!isOk(encoded)) return publishWithin(limit, encoded);
-  if (encoded.value.length <= MAX_ACCESS_TOKEN_CHARS) return encoded.value;
-  // The envelope grew past the ceiling; the raw value itself still fits.
-  const fallback = succeed(raw);
-  return publishWithin(limit, fallback);
-}
-
-/**
- * Encode a finished flow's raw token when the config binds one.
+ * Encode a finished flow's raw token when the config binds one. A bound token
+ * is published only as its envelope: when encoding fails or the envelope does
+ * not fit, nothing is published — never the bare value, which a later run
+ * would accept as a legacy token without checking whose it is.
  * @param args - Run and credentials.
  * @param warm - Carry warm start.
  * @param raw - The flow's long-term token.
- * @returns The published token, or '' when it does not fit.
+ * @returns The published token, or '' when the envelope fails or does not fit.
  */
 async function exportRawCarry(args: IWarmRunArgs, warm: ICarryWarmStart, raw: string): WarmPublish {
   if (!isBoundRawWarm(warm) || raw.length === 0) return raw;
   const identity = rawExpected(args, warm);
   const encoded = await encodeRawCarry(identity, raw);
-  return publishedRaw(encoded, raw, warm.credsField);
+  const limit = { credsField: warm.credsField, maxTokenChars: MAX_ACCESS_TOKEN_CHARS };
+  return publishWithin(limit, encoded);
 }
 
 export { exportRawCarry, restoreRawCarry };

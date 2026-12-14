@@ -1,5 +1,6 @@
 /**
- * Coverage for Pepper's x-user-id header.
+ * Coverage for Pepper's per-call headers: x-user-id, and the x-pepper-id
+ * each run draws for itself.
  *
  * Pepper uses `phoneNumberFormat: 'international-flat'` so the login
  * BODY templates receive `972XXXXXXXXX`. The x-user-id HEADER is a
@@ -8,7 +9,12 @@
  */
 
 import PEPPER_SHAPE from '../../../../../Scrapers/Pipeline/Banks/Pepper/scrape/PepperShape.js';
-import type { IScrapeCallInfo } from '../../../../../Scrapers/Pipeline/Phases/ApiDirectScrape/IApiDirectScrapeShape.js';
+import { runWithBankContext } from '../../../../../Scrapers/Pipeline/Logging/BankContext.js';
+import type {
+  ApiDirectScrapeHeadersLike,
+  HeaderMap,
+  IScrapeCallInfo,
+} from '../../../../../Scrapers/Pipeline/Phases/ApiDirectScrape/IApiDirectScrapeShape.js';
 import type { IActionContext } from '../../../../../Scrapers/Pipeline/Types/PipelineContext.js';
 
 /**
@@ -71,5 +77,54 @@ describe('PepperShape x-user-id header', () => {
     const ctx = makeCtxWithPhone('0500000001');
     const result = userIdOf(ctx);
     expect(result).toBe('0500000001');
+  });
+});
+
+/**
+ * Build one call's headers from a shape step's producer. Pepper's producers
+ * ignore the call info, so every step can share the customer call's.
+ * @param producer - The step's `extraHeaders`.
+ * @returns The header map that call sends.
+ */
+function headersFrom(producer?: ApiDirectScrapeHeadersLike): HeaderMap {
+  if (typeof producer !== 'function') throw new TypeError('step headers are not dynamic');
+  const ctx = makeCtxWithPhone('972000000001');
+  return producer(ctx, CUSTOMER_CALL);
+}
+
+/**
+ * The headers of one scrape's three calls: customer, balance, transactions.
+ * @returns One header map per call, in scrape order.
+ */
+function scrapeCallHeaders(): readonly HeaderMap[] {
+  const { customer, balance, transactions } = PEPPER_SHAPE;
+  const producers = [customer.extraHeaders, balance.extraHeaders, transactions.extraHeaders];
+  return producers.map((producer): HeaderMap => headersFrom(producer));
+}
+
+/**
+ * How many different values one header took across calls.
+ * @param calls - Header maps, one per call.
+ * @param name - The header to read.
+ * @returns The number of distinct values sent.
+ */
+function distinctCount(calls: readonly HeaderMap[], name: string): number {
+  const values = calls.map((headers): string => headers[name]);
+  return new Set(values).size;
+}
+
+describe('PepperShape x-pepper-id header', () => {
+  it('sends one id on every call of a run, with a fresh transaction id per call', () => {
+    const calls = runWithBankContext('pepper', scrapeCallHeaders);
+    const pepperIds = distinctCount(calls, 'x-pepper-id');
+    const transactionIds = distinctCount(calls, 'x-transaction-id');
+    expect(pepperIds).toBe(1);
+    expect(transactionIds).toBe(calls.length);
+  });
+
+  it('draws a new id on every call outside a run', () => {
+    const calls = scrapeCallHeaders();
+    const pepperIds = distinctCount(calls, 'x-pepper-id');
+    expect(pepperIds).toBe(calls.length);
   });
 });

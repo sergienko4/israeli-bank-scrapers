@@ -261,7 +261,11 @@ pre-envelope raw value and seeds the carry unchanged, so stored tokens still
 open. The build refuses a partial
 binding (provider without account fields or the reverse), a blank provider or
 a blank account field. `restoreRawCarry`/`exportRawCarry` apply the envelope
-while the token strategy restores and publishes the carry.
+while the token strategy restores and publishes the carry. A bound carry is
+published only as its envelope: when encoding fails or the envelope is longer
+than `MAX_ACCESS_TOKEN_CHARS`, the export publishes `''` and logs why. It never
+publishes the bare value, which a later run would seed as a legacy token
+without the provider and account check.
 
 ## Cookie-jar warm start
 

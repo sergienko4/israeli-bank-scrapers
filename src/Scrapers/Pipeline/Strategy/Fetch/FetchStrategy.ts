@@ -16,6 +16,8 @@ interface IFetchInvokePolicy {
   readonly mediaType?: string;
   /** Account ids the caller explicitly identified; the URL logger masks them. */
   readonly redactUrlValues?: readonly string[];
+  /** True only under the `accept` policy; otherwise a manual 3xx body is released unread. */
+  readonly keepRedirectBody?: boolean;
 }
 
 /**

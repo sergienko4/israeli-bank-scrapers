@@ -2,61 +2,24 @@
  * Pipeline result extraction — converts pipeline context
  * to the public IScraperScrapingResult shape.
  *
- * Balance comes from the `ctx.balanceResolution` map the scrape phase
- * commits; an account absent from the map keeps the balance the scrape
- * wrote into `ctx.scrape.value.accounts[i].balance`.
+ * Every account is returned with the balance on its own record, so two
+ * accounts that share a number keep their own balances, and an account
+ * with no balance keeps none.
  */
 
-import type { ITransactionsAccount } from '../../../Transactions.js';
 import type { IScraperScrapingResult } from '../../Base/Interface.js';
 import type { IPipelineContext } from '../Types/PipelineContext.js';
 import type { Procedure } from '../Types/Procedure.js';
 import { toLegacy } from '../Types/Procedure.js';
 
 /**
- * Empty balance map sentinel — used when no balance map was committed.
- */
-const EMPTY_BALANCE_MAP: ReadonlyMap<string, number> = new Map<string, number>();
-
-/**
- * Read the per-account balance map committed by the scrape phase.
- * @param ctx - Pipeline context.
- * @returns Balance map (possibly empty).
- */
-function readBalanceResolution(ctx: IPipelineContext): ReadonlyMap<string, number> {
-  if (!ctx.balanceResolution.has) return EMPTY_BALANCE_MAP;
-  return ctx.balanceResolution.value;
-}
-
-/**
- * Combine a scraped account with the balance map.
- * Map-resolved balance wins when present; otherwise the
- * scrape-time balance is preserved.
- * @param account - Account record produced by SCRAPE.
- * @param balanceMap - Map keyed by accountNumber.
- * @returns Account with balance populated.
- */
-function combineWithBalance(
-  account: ITransactionsAccount,
-  balanceMap: ReadonlyMap<string, number>,
-): ITransactionsAccount {
-  const resolved = balanceMap.get(account.accountNumber);
-  if (resolved === undefined) return account;
-  return { ...account, balance: resolved };
-}
-
-/**
- * Extract accounts array from scrape state, applying balance-map
- * overrides where present.
+ * Extract the scraped accounts, each with its own balance.
  * @param ctx - The pipeline context.
  * @returns Array of transaction accounts, empty if no scrape.
  */
 function extractAccounts(ctx: IPipelineContext): IScraperScrapingResult['accounts'] {
   if (!ctx.scrape.has) return [];
-  const balanceMap = readBalanceResolution(ctx);
-  return ctx.scrape.value.accounts.map((acc): ITransactionsAccount =>
-    combineWithBalance(acc, balanceMap),
-  );
+  return [...ctx.scrape.value.accounts];
 }
 
 /**

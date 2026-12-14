@@ -177,11 +177,11 @@ export const PIPELINE_BLOCKS = [
   // 8i. BALANCE DEFAULT-ZERO PROHIBITION (PR #264 CR finding #5)
   //
   // `<x>.balance ?? 0` (or `?? null`) makes "balance unknown" identical
-  // to a real zero, so PipelineResult cannot fall back to a legacy
-  // SCRAPE value. Per coding-principle-guidlines §4 DEFAULT-DENY: skip
-  // the slot, do not silently default.
+  // to a real zero, so a caller cannot tell a balance that was never read
+  // from an empty account. Per coding-principle-guidlines §4 DEFAULT-DENY:
+  // leave the balance unset, do not silently default.
   //
-  // Scope = api-direct phase that emits balanceResolution; canary in §22a.
+  // Scope = the api-direct scrape phase; canary in §22a.
   {
     files: ['src/Scrapers/Pipeline/Phases/ApiDirectScrape/ApiDirectScrapePhase.ts'],
     rules: {

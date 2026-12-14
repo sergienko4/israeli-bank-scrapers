@@ -188,8 +188,8 @@ class NativeFetchStrategy implements IFetchStrategy {
     const reading = this.readingOf(opts);
     const invoke = this.invokeFor(reading);
     const hooks = { onSetCookie: opts.onSetCookie, sessionHeadersFor: opts.sessionHeadersFor };
-    const redaction = { redactUrlValues: opts.redactUrlValues };
-    const invocation = { invoke, mediaType: reading.mediaType, ...redaction };
+    const { mediaType, redactUrlValues, keepRedirectBody: isBodyKept } = reading;
+    const invocation = { invoke, mediaType, redactUrlValues, keepRedirectBody: isBodyKept };
     return { ...request, ...hooks, ...invocation, url, policy, reading };
   }
 
