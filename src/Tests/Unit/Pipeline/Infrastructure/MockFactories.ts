@@ -135,7 +135,6 @@ function makeMockContext(overrides: Partial<IPipelineContext> = {}): IPipelineCo
     apiMediator: none(),
     scrape: none(),
     durableAuth: none(),
-    balanceResolution: none(),
   };
   return {
     ...defaults,

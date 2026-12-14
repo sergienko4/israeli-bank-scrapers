@@ -3,11 +3,10 @@
  * result — the seam issue #553 reports as broken.
  *
  * <p>`toResult` is the only place a Pipeline account becomes something a
- * caller can hold, and it rebuilds accounts on the way through to fold in the
- * BALANCE-RESOLVE map. A rebuild that forgets a field loses it silently: the
+ * caller can hold. A rebuild there that forgets a field loses it silently: the
  * result still type-checks, still reports `success: true`, and still carries
- * the transactions, so nothing above notices. These cases pin the field
- * through both branches of that rebuild.
+ * the transactions, so nothing above notices. This case pins the field
+ * through that seam.
  */
 
 import toResult from '../../../../Scrapers/Pipeline/Core/PipelineResult.js';
@@ -28,16 +27,11 @@ const VERDICT: IWindowCoverage = {
 
 /**
  * A context whose scrape slot holds one audited account.
- * @param balances - BALANCE-RESOLVE overrides to apply, keyed by account.
  * @returns Pipeline context ready for {@link toResult}.
  */
-function ctxWith(balances: ReadonlyMap<string, number>): IPipelineContext {
+function auditedContext(): IPipelineContext {
   const account = { accountNumber: 'A1', txns: [], windowCoverage: VERDICT };
-  return {
-    ...makeMockContext(),
-    scrape: some({ accounts: [account] }),
-    balanceResolution: some(balances),
-  };
+  return { ...makeMockContext(), scrape: some({ accounts: [account] }) };
 }
 
 /**
@@ -46,11 +40,10 @@ function ctxWith(balances: ReadonlyMap<string, number>): IPipelineContext {
  * Answers `'absent'` rather than nothing when the field did not survive, so a
  * lost verdict fails the assertion with the reason spelled out.
  *
- * @param balances - BALANCE-RESOLVE overrides to apply.
  * @returns The verdict the caller would receive, or `'absent'`.
  */
-function verdictFromResult(balances: ReadonlyMap<string, number>): IWindowCoverage | 'absent' {
-  const ctx = ctxWith(balances);
+function verdictFromResult(): IWindowCoverage | 'absent' {
+  const ctx = auditedContext();
   const proc = succeed(ctx);
   const result = toResult(proc);
   const accounts = result.success ? (result.accounts ?? []) : [];
@@ -61,16 +54,7 @@ function verdictFromResult(balances: ReadonlyMap<string, number>): IWindowCovera
 
 describe('toResult/window verdict', () => {
   it('hands the caller the verdict the scrape produced', () => {
-    const verdict = verdictFromResult(new Map());
-    expect(verdict).toEqual(VERDICT);
-  });
-
-  it('keeps the verdict when BALANCE-RESOLVE rebuilds the account', () => {
-    // The override branch spreads the account into a new object. A rebuild
-    // that listed fields by hand instead would drop the verdict here and
-    // nowhere else, which is precisely the kind of loss #553 describes.
-    const overrides = new Map([['A1', 1234.5]]);
-    const verdict = verdictFromResult(overrides);
+    const verdict = verdictFromResult();
     expect(verdict).toEqual(VERDICT);
   });
 });

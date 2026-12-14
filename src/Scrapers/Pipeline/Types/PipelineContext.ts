@@ -57,11 +57,6 @@ interface IPipelineContext {
    * Feeds the single public `result.persistentOtpToken`.
    */
   readonly durableAuth: Option<IDurableAuthState>;
-  /**
-   * Final per-account balance map consumed by PipelineResult to populate
-   * IScraperScrapingResult. Legitimate zero balances preserve 0.
-   */
-  readonly balanceResolution: Option<ReadonlyMap<string, number>>;
 }
 
 /**
