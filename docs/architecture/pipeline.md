@@ -223,6 +223,10 @@ expected media type through each redirect hop. The node:https transport
 checks API-success headers before collecting the body: a mismatch closes
 the stream and returns its headers to the shared router, preserving cookies,
 WAF classification and status-policy precedence without waiting for a body.
+A 3xx is closed the same way unless the call's redirect policy is `accept`,
+which keeps the body as the step's answer. One rule (`releasesRedirectBody`)
+decides this here and in the capped native transport, so a stalled redirect
+body cannot hold a call open until its deadline.
 The native REST and GraphQL transports share the bank's media-type and strict
 UTF-8 defaults; a call's own policy still wins. The node:https transport
 retains raw response bytes through `collectBody` and `toResponse`; otherwise

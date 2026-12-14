@@ -15,7 +15,7 @@ import { NETWORK_MAX_RESPONSE_BYTES } from './FetchConfig.js';
 import { hasCloudflareChallengeHeader } from './HttpFailureClassifier.js';
 import { isMediaTypeMismatch } from './MediaTypeCheck.js';
 import { isApiSuccess } from './NativeFetchDispatch.js';
-import { isRedirectStatus } from './RedirectShared.js';
+import { isRedirectStatus, releasesRedirectBody } from './RedirectShared.js';
 import verifyResponseIntegrity from './ResponseIntegrityReader.js';
 import { statusActionFor } from './StatusPolicy.js';
 import transportErrorType from './TransportFailure.js';
@@ -37,17 +37,6 @@ interface ICappedRequest {
 function isChallenge(response: Response): boolean {
   const headers = Object.fromEntries(response.headers);
   return hasCloudflareChallengeHeader(headers);
-}
-
-/**
- * Whether a manual 3xx body can be released unread: no policy keeps it.
- * @param response - Received headers and status.
- * @param request - This call's wire redirect mode and response-reading policy.
- * @returns True when the body is not needed.
- */
-function releasesRedirectBody(response: Response, request: ICappedRequest): boolean {
-  if (request.init.redirect !== 'manual' || !isRedirectStatus(response.status)) return false;
-  return request.reading.keepRedirectBody !== true;
 }
 
 /**
@@ -75,7 +64,7 @@ function needsBodyAfterChallenge(
  */
 function needsBody(response: Response, request: ICappedRequest): boolean {
   const { reading } = request;
-  if (releasesRedirectBody(response, request)) return false;
+  if (releasesRedirectBody(response.status, request.init, reading.keepRedirectBody)) return false;
   if (isChallenge(response)) return false;
   const action = statusActionFor({ response, reading });
   if (action.has && action.value === 'rate-limit') return false;

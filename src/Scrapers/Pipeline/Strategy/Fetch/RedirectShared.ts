@@ -46,6 +46,25 @@ function isRedirectStatus(status: number): boolean {
 }
 
 /**
+ * Whether a 3xx body can be released unread. Every redirect sender asks for
+ * `redirect: 'manual'` and needs only the answer's status and headers, unless
+ * the `accept` policy keeps the body as the step's answer. Both transports
+ * apply this one rule, so a stalled 3xx body never holds a call open.
+ * @param status - HTTP status of the answer.
+ * @param init - The request's init; only its wire redirect mode is read.
+ * @param keepRedirectBody - True when the call's policy keeps a 3xx body.
+ * @returns True when the body is not needed.
+ */
+function releasesRedirectBody(
+  status: number,
+  init: RequestInit,
+  keepRedirectBody?: boolean,
+): boolean {
+  if (init.redirect !== 'manual' || !isRedirectStatus(status)) return false;
+  return keepRedirectBody !== true;
+}
+
+/**
  * The URL a response's cookies belong to: its own, else the request's.
  * @param response - The response.
  * @param requestUrl - The URL that was requested.
@@ -75,5 +94,5 @@ function emitSetCookies(
   return list.length as SetCookieEmitCount;
 }
 
-export { answeredUrl, emitSetCookies, isRedirectStatus };
+export { answeredUrl, emitSetCookies, isRedirectStatus, releasesRedirectBody };
 export type { IRedirectRun, IRunEnd };

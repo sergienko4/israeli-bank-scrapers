@@ -23,6 +23,7 @@ import {
   buildCertAgent,
   buildNoCertAgent,
   GATE_COOKIES,
+  REDIRECT_COOKIE,
   startGateServer,
   testCertBundle,
 } from './MtlsTestServer.js';
@@ -183,6 +184,47 @@ describe('MtlsFetchStrategy — REST over the mTLS gate', () => {
       errorMessage: `GET ${server.baseUrl}wrong-media-headers unexpected media type`,
     });
     expect(captured).toEqual([...GATE_COOKIES]);
+  });
+
+  it('releases a stalled manual 302 body unread, still filing its cookie', async () => {
+    const captured: string[] = [];
+    /**
+     * Record cookies the refused redirect files.
+     * @param lines - Raw Set-Cookie lines.
+     * @returns The number recorded.
+     */
+    const onSetCookie = (lines: readonly string[]): number => captured.push(...lines);
+    const strategy = new MtlsFetchStrategy(server.baseUrl, certSource, {
+      timeoutMs: HEADER_TEST_TIMEOUT_MS,
+    });
+    const url = `${server.baseUrl}stalled-redirect`;
+    const result = await strategy.fetchGet(url, { extraHeaders: {}, onSetCookie });
+    expect(result).toMatchObject({
+      success: false,
+      errorType: ScraperErrorTypes.Generic,
+      errorMessage: `GET ${url} HTTP 302 redirect refused`,
+    });
+    expect(captured).toEqual([REDIRECT_COOKIE]);
+  });
+
+  it('follows a stalled manual 302 without reading its body', async () => {
+    const strategy = new MtlsFetchStrategy(server.baseUrl, certSource, {
+      timeoutMs: HEADER_TEST_TIMEOUT_MS,
+    });
+    const { origin } = new URL(server.baseUrl);
+    const redirect = { maxHops: 1, allow: [{ origin, paths: ['/devices/token'] }] };
+    const opts: IFetchOpts = { extraHeaders: {}, redirect };
+    const result = await strategy.fetchGet<IEcho>(`${server.baseUrl}stalled-redirect`, opts);
+    expect(result).toEqual({ success: true, value: { ok: true, method: 'GET' } });
+  });
+
+  it('reads the 302 body the accept policy returns as the answer', async () => {
+    const strategy = new MtlsFetchStrategy(server.baseUrl, certSource, {
+      timeoutMs: HEADER_TEST_TIMEOUT_MS,
+    });
+    const opts: IFetchOpts = { extraHeaders: {}, redirect: 'accept' };
+    const result = await strategy.fetchGet(`${server.baseUrl}moved`, opts);
+    expect(result).toEqual({ success: true, value: { moved: true } });
   });
 
   it('preserves a bank status decision ahead of mismatched media headers', async () => {

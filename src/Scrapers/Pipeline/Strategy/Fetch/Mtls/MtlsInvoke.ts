@@ -17,6 +17,7 @@ import { fail, succeed } from '../../../Types/Procedure.js';
 import type { FetchInvoke, IFetchInvokePolicy } from '../FetchStrategy.js';
 import { isMediaTypeMismatch } from '../MediaTypeCheck.js';
 import { isApiSuccess } from '../NativeFetchStrategy.js';
+import { releasesRedirectBody } from '../RedirectShared.js';
 import { safeUrlForLog, scrubUrlFromText } from '../SafeUrlForLog.js';
 import transportErrorType from '../TransportFailure.js';
 import type { AgentSource, IPresentedCert } from './MtlsAgentSource.js';
@@ -82,17 +83,36 @@ function isHeaderRefusal(response: Response, mediaType?: string): boolean {
 }
 
 /**
- * Stop at mismatched API headers; the shared router retains status/WAF precedence.
+ * Whether the headers alone settle the answer: a rate limit, a manual 3xx no
+ * policy keeps, or mismatched API media headers.
+ * @param message - The received status and headers.
+ * @param response - Header-only response.
+ * @param request - The request's wire redirect mode, kept-body choice and media type.
+ * @returns True when the body is never read.
+ */
+function isHeaderOnly(
+  message: Awaited<ReturnType<typeof sendRequest>>,
+  response: Response,
+  request: IMtlsRequest,
+): boolean {
+  if (isRateLimited(message)) return true;
+  if (releasesRedirectBody(response.status, request.init, request.keepRedirectBody)) return true;
+  return isHeaderRefusal(response, request.mediaType);
+}
+
+/**
+ * Release a body the headers already settle; the shared router retains
+ * status/WAF precedence.
  * @param message - The received status, headers and unread body.
- * @param mediaType - Expected media type, when one is named.
- * @returns Header-only mismatch response, otherwise the buffered response.
+ * @param request - The request this answer belongs to.
+ * @returns Header-only response, otherwise the buffered response.
  */
 async function readMtlsResponse(
   message: Awaited<ReturnType<typeof sendRequest>>,
-  mediaType?: string,
+  request: IMtlsRequest,
 ): Promise<Response> {
   const response = emptyResponse(message);
-  if (!isRateLimited(message) && !isHeaderRefusal(response, mediaType)) return readBody(message);
+  if (!isHeaderOnly(message, response, request)) return readBody(message);
   message.destroy();
   return response;
 }
@@ -107,7 +127,7 @@ async function mtlsInvoke(request: IMtlsRequest, timeoutMs: number): Promise<Pro
   const signal = requestSignal(timeoutMs);
   try {
     const message = await sendRequest(request, signal);
-    const response = await readMtlsResponse(message, request.mediaType);
+    const response = await readMtlsResponse(message, request);
     return succeed(response);
   } catch (error) {
     return mtlsFailure(error, request, signal);

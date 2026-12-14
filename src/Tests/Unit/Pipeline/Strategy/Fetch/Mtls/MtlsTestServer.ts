@@ -11,7 +11,7 @@
  * `rejectUnauthorized: true` and need no hostname-check override.
  */
 
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
 import { Agent, createServer, type Server } from 'node:https';
 import { TLSSocket } from 'node:tls';
 
@@ -155,6 +155,39 @@ function sendDelayedOk(req: IncomingMessage, res: ServerResponse): boolean {
   return true;
 }
 
+/** The cookie the redirect routes set, so a released 3xx is seen to file it. */
+const REDIRECT_COOKIE = 'MTLS_REDIRECT=1; Path=/';
+
+/** A 302 back to the REST route, carrying its own cookie. */
+const REDIRECT_HEADERS: OutgoingHttpHeaders = {
+  location: '/devices/token',
+  'content-type': 'application/json',
+  'set-cookie': [REDIRECT_COOKIE],
+};
+
+/**
+ * Answer 302 with a body that never ends; only a transport that releases a
+ * manual 3xx body unread settles before its timeout.
+ * @param res - The response to start.
+ * @returns True (the socket is intentionally left open).
+ */
+function sendStalledRedirect(res: ServerResponse): boolean {
+  res.writeHead(302, REDIRECT_HEADERS);
+  res.write('{"moved":');
+  return true;
+}
+
+/**
+ * Answer 302 with a complete JSON body, the answer an `accept` step reads.
+ * @param res - The response to write.
+ * @returns True once the response is written.
+ */
+function sendMoved(res: ServerResponse): boolean {
+  res.writeHead(302, REDIRECT_HEADERS);
+  res.end('{"moved":true}');
+  return true;
+}
+
 /**
  * Send unexpected media headers without ever producing a body.
  * @param res - The response to leave open after its headers.
@@ -256,6 +289,8 @@ const GATE_ROUTES: readonly (readonly [string, GateHandler])[] = [
   ['challenge', (_req, res): boolean => sendChallenge(res)],
   ['rate-limited', (_req, res): boolean => sendRateLimited(res)],
   ['hang', sendHang],
+  ['stalled-redirect', (_req, res): boolean => sendStalledRedirect(res)],
+  ['moved', (_req, res): boolean => sendMoved(res)],
   ['delayed', sendDelayedOk],
   ['premature', (_req, res): boolean => sendPremature(res)],
   ['echo', sendEcho],
@@ -427,6 +462,7 @@ export {
   decodePem,
   GATE_COOKIES,
   makeClose,
+  REDIRECT_COOKIE,
   startGateServer,
   testCertBundle,
 };
