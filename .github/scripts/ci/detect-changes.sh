@@ -42,6 +42,9 @@
 #                 — are included for the same reason: they run on a cron or
 #                 post-merge in `docs.yml`, so `unit-tests` is what proves a
 #                 change to them before it merges.
+#                 `docker/Dockerfile.ci-mirror` is included for the same
+#                 reason: CI never builds that image, so `unit-tests` is
+#                 what proves an edit keeps its Node tarball check.
 #   metrics     — `scripts/decoupling-metrics/**` was modified. That tree
 #                 sits outside both `src/` and `.github/`, so it matched NO
 #                 other group: the tool that measures architectural
@@ -244,7 +247,7 @@ if has '^src/'; then src=true; fi
 if has '\.md$'; then md=true; fi
 if has '^docs/|^mkdocs_hooks/|^mkdocs\.yml$|^requirements-docs\.(in|txt)$|^typedoc\.json$|^scripts/run-typedoc\.mjs$|^compatibility\.json$|^scripts/build-compatibility\.mjs$'; then docs=true; fi
 if has '^src/Scrapers/Pipeline/.*\.ts$'; then pipeline_ts=true; fi
-if has '^\.github/scripts/ci/|^\.github/workflows/|^\.github/actions/|^\.husky/|^scripts/check-shell-portability\.mjs$|^scripts/npm-audit/|^scripts/npm-audit-watch\.mjs$|^scripts/dev-tooling/|^scripts/dev-tooling-watch\.mjs$|^docker/Dockerfile\.dev-tooling-probe$|^typedoc\.json$|^scripts/run-typedoc\.mjs$|^scripts/(build-compatibility|upgrade-notes|stamp-compatibility|check-compatibility-versions)\.mjs$|^requirements-docs\.(in|txt)$|^\.github/zizmor/'; then ci_scripts=true; fi
+if has '^\.github/scripts/ci/|^\.github/workflows/|^\.github/actions/|^\.husky/|^scripts/check-shell-portability\.mjs$|^scripts/npm-audit/|^scripts/npm-audit-watch\.mjs$|^scripts/dev-tooling/|^scripts/dev-tooling-watch\.mjs$|^docker/Dockerfile\.dev-tooling-probe$|^docker/Dockerfile\.ci-mirror$|^typedoc\.json$|^scripts/run-typedoc\.mjs$|^scripts/(build-compatibility|upgrade-notes|stamp-compatibility|check-compatibility-versions)\.mjs$|^requirements-docs\.(in|txt)$|^\.github/zizmor/'; then ci_scripts=true; fi
 if has '^package\.json$|^package-lock\.json$|^\.github/dependabot\.yml$|^renovate\.json$|^\.nvmrc$'; then deps=true; fi
 if has '^jest\..*\.(js|cjs|mjs|ts)$|^jest\.config\.(js|cjs|mjs|ts)$|^scripts/check-jest-scopes\.mjs$'; then test_config=true; fi
 if has '^scripts/decoupling-metrics/'; then metrics=true; fi

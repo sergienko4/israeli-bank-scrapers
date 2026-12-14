@@ -30,11 +30,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install Node from the prebuilt tarball — same channel that
 # actions/setup-node uses. Read the same pin instead of maintaining a second one.
+#
+# The tarball is checked before it is unpacked, against this line copied
+# from the release's SHASUMS256.txt after its `.asc` verified against the
+# Node release keys. The line names the file, so a `.nvmrc` bump without a
+# new line fails here instead of installing an unchecked Node, and
+# CiMirrorNodeChecksum.test.ts flags that drift on the pull request.
+ARG NODE_TARBALL_SHA256="cc2f601cee82d9a5a233302fe307abc600727035fd7d2c3a3571755989e95008  node-v24.22.0-linux-x64.tar.xz"
 COPY .nvmrc /tmp/.nvmrc
 RUN NODE_VERSION="$(tr -d '[:space:]' < /tmp/.nvmrc)" \
     && NODE_VERSION="${NODE_VERSION#v}" \
-    && curl -fsSL --connect-timeout 30 --max-time 600 "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
-        | tar -xJ -C /opt \
+    && NODE_TARBALL="node-v${NODE_VERSION}-linux-x64.tar.xz" \
+    && cd /tmp \
+    && curl -fsSL --connect-timeout 30 --max-time 600 -o "${NODE_TARBALL}" "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_TARBALL}" \
+    && echo "${NODE_TARBALL_SHA256}" | sha256sum -c - \
+    && tar -xJf "${NODE_TARBALL}" -C /opt \
+    && rm "${NODE_TARBALL}" \
     && ln -s /opt/node-v${NODE_VERSION}-linux-x64/bin/node /usr/local/bin/node \
     && ln -s /opt/node-v${NODE_VERSION}-linux-x64/bin/npm  /usr/local/bin/npm \
     && ln -s /opt/node-v${NODE_VERSION}-linux-x64/bin/npx  /usr/local/bin/npx

@@ -48,6 +48,13 @@ dependency license controls or the full-suite policy for critical updates.
 The local real-bank CI mirror pins an Ubuntu 26.04 x64 base by digest and
 reads Node from `.nvmrc`. This matches the OS family observed in hosted
 real-bank jobs, not their kernel, installed runner tools or Azure egress.
+The Node tarball is checked against a `SHASUMS256.txt` line pinned in the
+Dockerfile before it is unpacked. A `.nvmrc` bump must replace that line,
+copied from the new release once its `SHASUMS256.txt.asc` verifies against
+the [Node release keys](https://github.com/nodejs/release-keys);
+`src/Tests/Policy/CiMirrorNodeChecksum.test.ts` fails a pull request that
+moves one without the other. CI never builds this image, so a Dockerfile
+edit sets `ci_scripts` to run that suite.
 Build it without sending `.env` or private captures in the context:
 `tar -cf - .nvmrc package.json package-lock.json docker/Dockerfile.ci-mirror | docker build -f docker/Dockerfile.ci-mirror -t isbs-ci:latest -`.
 Run one bank with `bash docker/run-banks.sh Beinleumi`. Its exit code and
