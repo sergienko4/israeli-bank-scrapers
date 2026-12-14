@@ -23,8 +23,10 @@ cache is off while tracked files have unstaged changes. `eslint`, `biome`,
 `architecture` and `plan-refs` are never cached: they read the staged file list
 or additions, which depend on `HEAD` as well as on the staged tree.
 
-A commit that stages no source file — only docs, workflows, `.json`/`.yml`
-config or dotfiles — skips this phase and runs only `plan-refs`.
+A commit that stages no source file — only docs, workflows, dotfiles, or
+`.json`/`.yml` files such as config and fixtures — skips Prettier and gates 1–5.
+It still runs gates 6–8, the leak gates, uncached: a leak is likeliest to
+arrive in exactly these files.
 
 | # | Gate | Hook label | What it runs |
 |---|---|---|---|
@@ -81,7 +83,7 @@ The summary at the end names every failing gate. Detail logs are written to
 | Gate | Role |
 |---|---|
 | `tsc` + `eslint` + `biome` + `architecture` + `cycles` | Fast feedback on the files you changed: type errors, rule violations, layer reach-throughs and import cycles are the commonest breaks |
-| `fixtures-pii` + `pii-staged` + `plan-refs` | A leak cannot be taken back once pushed, so these stop it before it enters history. CI runs them again over the whole pull request |
+| `fixtures-pii` + `pii-staged` + `plan-refs` | A leak cannot be taken back once pushed, so these stop it before it enters history, on every commit, even one that stages no source file. CI runs them again over the whole pull request |
 
 ### Privacy gates
 

@@ -64,11 +64,6 @@ const CI_STEP_FOR_GATE: Readonly<Record<string, ICoverage>> = {
     file: PR_BODY_YAML,
     command: 'npm run lint:plan-refs',
   },
-  'lint:plan-refs': {
-    hook: 'npm run lint:plan-refs',
-    file: PR_BODY_YAML,
-    command: 'npm run lint:plan-refs',
-  },
   prettier: {
     hook: 'npx prettier --write',
     file: PR_YAML,
