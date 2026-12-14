@@ -19,6 +19,9 @@ export interface Denylist {
 /**
  * The `git` arguments for the additions to scan.
  *
+ * Each `git diff` output setting a user can change is pinned, so none can
+ * hide an added line or misname its file.
+ *
  * @param baseSha - Pull request base commit, or `''` for the staged index.
  * @param options - `git diff` output options; the added lines by default.
  * @returns `diff --cached` arguments, a `<base>...HEAD` range, or `null` when
@@ -47,9 +50,11 @@ export function keyCheckDigest(key: string): string;
  * Splits the denylist file into its key-check digest and its entries.
  *
  * @param raw - The file's text.
- * @returns The parsed list; comments, labels and blank lines are dropped.
+ * @returns The parsed list, comments, labels and blank lines dropped; `null`
+ *   when any other line is neither the key-check line nor a lower-case hex
+ *   digest, or when no line is a digest.
  */
-export function parseDenylist(raw: string): Denylist;
+export function parseDenylist(raw: string): Denylist | null;
 
 /**
  * The key from `PII_DENYLIST_KEY`, else from the key file.

@@ -40,6 +40,10 @@
  * (`git diff BASE_SHA...HEAD`), which is how CI runs it: the hook only sees
  * what is staged, so a commit made with the hook skipped needs this second
  * look before it can merge.
+ *
+ * Neither a git setting nor a bad list can make it scan for less: `git diff`
+ * runs with each output setting a user can change pinned, and a list line it
+ * cannot read, or a list with no digest, stops it with exit 2.
  */
 const { execFileSync } = require('node:child_process');
 const { createHash, createHmac } = require('node:crypto');
@@ -67,11 +71,19 @@ function listedDigest(key, value) {
 /** The digest the key-check line carries for a key. */
 const keyCheckDigest = (key) => listedDigest(key, KEY_CHECK_PHRASE);
 
-/** The list's key-check digest and entries; comments and labels are dropped. */
+/** A list line once its comment is cut: blank, the key-check line, or a digest. */
+const isListLine = (line) => line === '' || line.startsWith(KEY_CHECK_PREFIX) || DIGEST.test(line);
+
+/**
+ * The list's key-check digest and entries, comments and labels dropped. Null
+ * when any other line is left, or no line is a digest: a list the scan cannot
+ * read in full would quietly scan for less.
+ */
 function parseDenylist(raw) {
   const lines = raw.split('\n').map((line) => line.split('#')[0].trim());
-  const check = lines.find((line) => line.startsWith(KEY_CHECK_PREFIX)) ?? KEY_CHECK_PREFIX;
   const digests = lines.filter((line) => DIGEST.test(line));
+  if (digests.length === 0 || !lines.every(isListLine)) return null;
+  const check = lines.find((line) => line.startsWith(KEY_CHECK_PREFIX)) ?? KEY_CHECK_PREFIX;
   return { keyCheck: check.slice(KEY_CHECK_PREFIX.length).trim(), digests: new Set(digests) };
 }
 
@@ -123,14 +135,30 @@ const COMMIT_ID = /^[0-9a-f]{7,40}$/i;
 const PATH_OPTIONS = ['--name-only', '-z', '--diff-filter=ACR'];
 
 /**
+ * `git diff` with each output setting a user can change pinned: colour, an
+ * external diff or a textconv driver would hide the added lines, and path
+ * quoting, `diff.noprefix` or `diff.mnemonicPrefix` would misname the file.
+ */
+const GIT_DIFF = [
+  '-c',
+  'core.quotePath=false',
+  'diff',
+  '--no-color',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
+];
+
+/**
  * The `git` arguments for the additions to scan: the staged index, or the
  * pull request range when a base commit is given. The options pick the
  * output: the added lines by default, or PATH_OPTIONS for the added paths.
  */
 function diffArgs(baseSha, options = ['--unified=0']) {
-  if (!baseSha) return ['diff', '--cached', ...options];
+  if (!baseSha) return [...GIT_DIFF, '--cached', ...options];
   if (!COMMIT_ID.test(baseSha)) return null;
-  return ['diff', ...options, `${baseSha}...HEAD`];
+  return [...GIT_DIFF, ...options, `${baseSha}...HEAD`];
 }
 
 /** Return the set of file paths whose added lines carry a listed value. */
@@ -211,6 +239,9 @@ function main() {
   const baseSha = process.env.BASE_SHA ?? '';
   if (diffArgs(baseSha) === null) refuse('BASE_SHA is not a commit id.');
   const list = parseDenylist(fs.readFileSync(DENYLIST_FILE, 'utf8'));
+  if (list === null) {
+    refuse(`${DENYLIST_NAME} has no digest, or a line that is neither a digest nor its key-check.`);
+  }
   const key = loadKey(process.env);
   BEFORE_SCAN[keyVerdict(key, list.keyCheck, process.env.PII_DENYLIST_KEY_REQUIRED === 'true')]();
   const isListed = listMatcher(key, list.digests);

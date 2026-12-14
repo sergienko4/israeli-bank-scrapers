@@ -177,22 +177,38 @@ export function findPlanRefs(diff) {
 }
 
 /**
- * Reads the diff to scan: the merge-base range in CI, the index locally.
+ * `git diff` options, with each output setting a user can change pinned:
+ * colour, an external diff or a textconv driver would hide the added lines,
+ * and `diff.noprefix` or `diff.mnemonicPrefix` would keep `pathOf` from the
+ * repo-relative path. `diffArgs` keeps a non-ASCII path unquoted too.
+ */
+const DIFF_FLAGS = [
+  '--unified=0',
+  '--no-color',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--find-renames',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
+];
+
+/**
+ * The `git` arguments for the diff to scan: the merge-base range in CI, the
+ * index locally.
+ * @param baseSha Merge base commit, or '' for the index.
+ * @returns Arguments for `git`.
+ */
+export function diffArgs(baseSha) {
+  const range = baseSha ? [`${baseSha}...HEAD`] : ['--cached'];
+  return ['-c', 'core.quotePath=false', 'diff', ...DIFF_FLAGS, ...range];
+}
+
+/**
+ * Reads the diff to scan.
  * @returns Zero-context diff text.
  */
 function readDiff() {
-  const range = process.env.BASE_SHA ? [`${process.env.BASE_SHA}...HEAD`] : ['--cached'];
-  // Fixed prefixes: `diff.mnemonicPrefix` would otherwise write `+++ i/...`
-  // and `pathOf` would not see the repo-relative path.
-  const flags = [
-    '--unified=0',
-    '--no-color',
-    '--no-ext-diff',
-    '--find-renames',
-    '--src-prefix=a/',
-    '--dst-prefix=b/',
-  ];
-  const args = ['-c', 'core.quotePath=false', 'diff', ...flags, ...range];
+  const args = diffArgs(process.env.BASE_SHA ?? '');
   return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
 }
 

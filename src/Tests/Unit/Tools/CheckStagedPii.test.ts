@@ -15,6 +15,9 @@
  * <p>A file's name can carry a value too, so the path cases pin that an
  * added path is checked by its digit runs and that a reported path never
  * shows a listed one.
+ *
+ * <p>A list line the parser skipped would silently shrink the list, so the
+ * list cases pin that such a line, or a list with no digest, is refused.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -119,15 +122,27 @@ function oneLineDiff(file: string, added: string): string {
   return [`--- a/${file}`, `+++ b/${file}`, '@@ -0,0 +1 @@', `+${added}`].join('\n');
 }
 
+/** The `git diff` every scan runs, each output setting a user can change pinned. */
+const PINNED_DIFF = [
+  '-c',
+  'core.quotePath=false',
+  'diff',
+  '--no-color',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
+];
+
 describe('check-staged-pii — diff scope', () => {
   it('[PII-1] scans the staged index when no base is given', () => {
     const args = diffArgs('');
-    expect(args).toEqual(['diff', '--cached', '--unified=0']);
+    expect(args).toEqual([...PINNED_DIFF, '--cached', '--unified=0']);
   });
 
   it('[PII-2] scans the pull request range when a base commit is given', () => {
     const args = diffArgs('84ec2ddd');
-    expect(args).toEqual(['diff', '--unified=0', '84ec2ddd...HEAD']);
+    expect(args).toEqual([...PINNED_DIFF, '--unified=0', '84ec2ddd...HEAD']);
   });
 
   it.each(['--output=/tmp/x', 'main', '84ec2ddd; rm -rf /'])(
@@ -183,9 +198,19 @@ describe('check-staged-pii — key', () => {
 
   it('[PII-9] reads the key-check line and the digests, not comments or labels', () => {
     const lines = ['# header', `key-check: ${TEST_KEY_CHECK}`, `${FAKE_DIGEST}  # card-x`];
-    const raw = [...lines, 'not-a-digest  # label', ''].join('\n');
+    const raw = [...lines, ''].join('\n');
     const list = parseDenylist(raw);
     expect(list).toEqual({ keyCheck: TEST_KEY_CHECK, digests: new Set([FAKE_DIGEST]) });
+  });
+
+  it.each([
+    ['no digest', ['# only a comment']],
+    ['an upper-case digest', [FAKE_DIGEST, FAKE_RUN_DIGEST.toUpperCase()]],
+    ['a label with no comment mark', [FAKE_DIGEST, `${FAKE_RUN_DIGEST}  card-x`]],
+  ])('[PII-12] refuses a list with %s, rather than scanning for less', (_label, lines) => {
+    const raw = [`key-check: ${TEST_KEY_CHECK}`, ...lines, ''].join('\n');
+    const list = parseDenylist(raw);
+    expect(list).toBeNull();
   });
 });
 
