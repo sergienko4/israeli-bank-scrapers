@@ -23,7 +23,7 @@ import { type IMemoryFile, isSameBinding, programOf } from '../Helpers/TsProgram
 const CODE_FILE_RE = /\.[cm]?[jt]s$/u;
 /** Files known to run `spawnSync`, from the tests and from the scripts. */
 const KNOWN_SPAWNERS = [
-  'src/Tests/Policy/CriticalDepsFullSuiteGate.test.ts',
+  'src/Tests/Helpers/ScratchGit.ts',
   'scripts/check-jest-scopes.mjs',
 ] as const;
 /** Fewer sites than this means the scan stopped seeing them. */
