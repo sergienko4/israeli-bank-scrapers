@@ -108,6 +108,27 @@ function keyVerdict(key, keyCheck, required) {
   return keyCheckDigest(key) === keyCheck ? 'scan' : 'mismatch';
 }
 
+const NO_KEY = `no key in PII_DENYLIST_KEY or ${KEY_FILE_SHOWN}`;
+const KEY_MISMATCH = `the key does not match the key-check line of ${DENYLIST_NAME}`;
+const LIST_UNREADABLE =
+  `${DENYLIST_NAME} needs a digest, a single key-check line, and only comments besides`;
+
+/** Why no entry is made, by what the list and the key showed. */
+const NO_ENTRY = { unreadable: LIST_UNREADABLE, missing: NO_KEY, mismatch: KEY_MISMATCH };
+
+/**
+ * A value's new list entry. One made under no key, or under a key the list
+ * was not made with, is a valid digest that no scan matches, so the key must
+ * first match the list's key-check line. A refusal names neither the key nor
+ * the value.
+ */
+function newEntry(key, value, listFile = DENYLIST_FILE) {
+  const list = parseDenylist(fs.readFileSync(listFile, 'utf8'));
+  const verdict = list === null ? 'unreadable' : keyVerdict(key, list.keyCheck, true);
+  if (verdict !== 'scan') throw new Error(`pii-denylist: no entry made — ${NO_ENTRY[verdict]}.`);
+  return listedDigest(key, value);
+}
+
 /**
  * Whether a token is on the list, under the key the list was made with. Each
  * lookup costs an HMAC and a diff repeats most of its tokens, so the answers
@@ -246,11 +267,11 @@ function warn(message) {
 const BEFORE_SCAN = {
   scan: () => {},
   skip: () => {
-    warn(`pii-denylist: skipped — no key in PII_DENYLIST_KEY or ${KEY_FILE_SHOWN}.`);
+    warn(`pii-denylist: skipped — ${NO_KEY}.`);
     process.exit(0);
   },
   missing: () => refuse('PII_DENYLIST_KEY is not set, and this run requires it.'),
-  mismatch: () => refuse(`the key does not match the key-check line of ${DENYLIST_NAME}.`),
+  mismatch: () => refuse(`${KEY_MISMATCH}.`),
 };
 
 /** Name the offending files, their paths already masked, and stop with exit 1. */
@@ -272,9 +293,7 @@ function main() {
   const baseSha = process.env.BASE_SHA ?? '';
   if (diffArgs(baseSha) === null) refuse('BASE_SHA is not a commit id.');
   const list = parseDenylist(fs.readFileSync(DENYLIST_FILE, 'utf8'));
-  if (list === null) {
-    refuse(`${DENYLIST_NAME} needs a digest, a single key-check line, and only comments besides.`);
-  }
+  if (list === null) refuse(`${LIST_UNREADABLE}.`);
   const key = loadKey(process.env);
   BEFORE_SCAN[keyVerdict(key, list.keyCheck, process.env.PII_DENYLIST_KEY_REQUIRED === 'true')]();
   const isListed = listMatcher(key, list.digests);
@@ -294,6 +313,7 @@ module.exports = {
   listMatcher,
   loadKey,
   maskPath,
+  newEntry,
   parseDenylist,
 };
 

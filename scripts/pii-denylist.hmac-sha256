@@ -8,10 +8,12 @@
 # key-check line is the digest of a fixed phrase: a wrong key fails it
 # instead of passing every scan.
 #
-# To add a value, keep it out of shell and REPL history:
+# To add a value, keep it out of shell and REPL history. newEntry
+# refuses a missing key, or one this list was not made with, since an
+# entry made under it would never match:
 #   NODE_REPL_HISTORY= node
 #   > const pii = require('./scripts/check-staged-pii.cjs')
-#   > pii.listedDigest(pii.loadKey(process.env), '<value>')
+#   > pii.newEntry(pii.loadKey(process.env), '<value>')
 # Format: <digest>  # <generic-label>
 
 key-check: 13bdbae427cb38cc546f5c4562e7d0cfa289c53a6479dc546e5325c730e36e4c

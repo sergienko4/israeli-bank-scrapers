@@ -80,6 +80,23 @@ export function loadKey(
 export function keyVerdict(key: string, keyCheck: string, required: boolean): KeyVerdict;
 
 /**
+ * A value's new list entry, made only under the key the list was made with.
+ *
+ * An entry made under no key, or under another key, is a valid digest that
+ * no scan matches, so the key must first match the list's key-check line.
+ *
+ * @param key - The loaded key, or `''`.
+ * @param value - The value to list.
+ * @param listFile - The list the key must match; defaults to the committed
+ *   one.
+ * @returns The entry's digest.
+ * @throws When the list cannot be read, or the key is missing or does not
+ *   match the key-check line; the message names neither the key nor the
+ *   value.
+ */
+export function newEntry(key: string, value: string, listFile?: string): string;
+
+/**
  * A predicate telling whether a token is on the list.
  *
  * @param key - The key the list was made with.

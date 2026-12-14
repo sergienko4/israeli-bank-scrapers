@@ -22,6 +22,11 @@
  *
  * <p>An added line can itself open with `++`, so a detection case pins that
  * such a line is scanned as content and never taken for a file's header.
+ *
+ * <p>An entry made under no key, or under a stale one, is a valid digest that
+ * no scan matches, so the entry cases pin that one is made only under the
+ * list's key, that the scan then blocks its value, and that a refusal names
+ * neither the key nor the value.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -39,6 +44,7 @@ import {
   listMatcher,
   loadKey,
   maskPath,
+  newEntry,
   parseDenylist,
 } from '../../../../scripts/check-staged-pii.cjs';
 
@@ -71,6 +77,37 @@ const KEY_CHECK_LINE = `key-check: ${TEST_KEY_CHECK}`;
 
 const TMP_BASE = tmpdir();
 const KEY_DIR_PREFIX = join(TMP_BASE, 'pii-key-');
+const LIST_DIR_PREFIX = join(TMP_BASE, 'pii-list-');
+
+/** A value to add, standing in for a newly found real one. */
+const FAKE_NEW_VALUE = 'synthetic-new-value-0001';
+
+/** A list made under the test key. */
+const TEST_LIST = [KEY_CHECK_LINE, `${FAKE_DIGEST}  # card-x`];
+
+/** A call that must make no entry, and the reason its refusal names. */
+interface IRefusalCase {
+  readonly name: string;
+  readonly key: string;
+  readonly lines: readonly string[];
+  readonly reason: string;
+}
+
+const REFUSAL_CASES: readonly IRefusalCase[] = [
+  { name: 'no key', key: '', lines: TEST_LIST, reason: 'no key in PII_DENYLIST_KEY' },
+  {
+    name: 'a key the list was not made with',
+    key: OTHER_KEY,
+    lines: TEST_LIST,
+    reason: 'the key does not match the key-check line',
+  },
+  {
+    name: 'a list it cannot read',
+    key: TEST_KEY,
+    lines: [FAKE_DIGEST],
+    reason: 'needs a digest, a single key-check line',
+  },
+];
 
 /** A key and a list's key-check line, and what a run does with them. */
 interface IKeyCase {
@@ -127,6 +164,38 @@ const KEY_CASES: readonly IKeyCase[] = [
  */
 function oneLineDiff(file: string, added: string): string {
   return [`--- a/${file}`, `+++ b/${file}`, '@@ -0,0 +1 @@', `+${added}`].join('\n');
+}
+
+/**
+ * Runs a call against a list file in a fresh directory, then removes it.
+ * @param lines - The list's lines.
+ * @param use - The call, given the list file's path.
+ * @returns What the call returns.
+ */
+function withList<T>(lines: readonly string[], use: (listFile: string) => T): T {
+  const dir = mkdtempSync(LIST_DIR_PREFIX);
+  const listFile = join(dir, 'pii-denylist.hmac-sha256');
+  const text = [...lines, ''].join('\n');
+  writeFileSync(listFile, text);
+  try {
+    return use(listFile);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The message a call is refused with.
+ * @param make - The call.
+ * @returns Its error's message, or `''` when it was not refused.
+ */
+function refusalOf(make: () => string): string {
+  try {
+    make();
+    return '';
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
 }
 
 /** The `git diff` every scan runs, each output setting a user can change pinned. */
@@ -243,5 +312,36 @@ describe('check-staged-pii — paths', () => {
   it('[PII-11] masks every listed digit run in a reported path, and only those', () => {
     const masked = maskPath(IS_LISTED, `2024/card${FAKE_RUN}_${FAKE_RUN}_1111.json`);
     expect(masked).toBe('2024/card****_****_1111.json');
+  });
+});
+
+describe('check-staged-pii — new entry', () => {
+  it.each(REFUSAL_CASES)(
+    '[PII-14] makes no entry with $name, naming neither key nor value',
+    ({ key, lines, reason }) => {
+      const refusal = withList(lines, listFile =>
+        refusalOf(() => newEntry(key, FAKE_NEW_VALUE, listFile)),
+      );
+      const shown = [TEST_KEY, OTHER_KEY, FAKE_NEW_VALUE].filter(secret =>
+        refusal.includes(secret),
+      );
+      expect(refusal).toContain(reason);
+      expect(shown).toEqual([]);
+    },
+  );
+
+  it('[PII-15] checks the key against the committed list by default', () => {
+    const refusal = refusalOf(() => newEntry(OTHER_KEY, FAKE_NEW_VALUE));
+    expect(refusal).toContain('the key does not match the key-check line');
+  });
+
+  it('[PII-16] makes an entry under the list key that the scan then blocks', () => {
+    const entry = withList(TEST_LIST, listFile => newEntry(TEST_KEY, FAKE_NEW_VALUE, listFile));
+    const raw = [...TEST_LIST, `${entry}  # card-y`, ''].join('\n');
+    const list = parseDenylist(raw);
+    const isListed = listMatcher(TEST_KEY, list?.digests ?? new Set<string>());
+    const diff = oneLineDiff('src/e.test.ts', `const card = '${FAKE_NEW_VALUE}';`);
+    const offending = findOffendingFiles(isListed, diff);
+    expect(offending).toEqual(['src/e.test.ts']);
   });
 });
