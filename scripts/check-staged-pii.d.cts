@@ -30,10 +30,12 @@ export interface Denylist {
 export function diffArgs(baseSha: string, options?: readonly string[]): readonly string[] | null;
 
 /**
- * A value's list entry: HMAC-SHA256 under the key over the value's sha256 hex.
+ * The digest a scan looks a value up by: HMAC-SHA256 under the key over the
+ * value's sha256 hex. It checks no key, so a new list entry comes from
+ * `newEntry`, which first checks the key against the list.
  *
  * @param key - The denylist key.
- * @param value - The value to list or look up.
+ * @param value - The value to look up.
  * @returns The hex digest.
  */
 export function listedDigest(key: string, value: string): string;

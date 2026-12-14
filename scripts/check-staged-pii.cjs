@@ -64,7 +64,10 @@ const DIGEST = /^[0-9a-f]{64}$/;
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
-/** The list entry for a value: HMAC-SHA256 under the key over its sha256 hex. */
+/**
+ * The digest a scan looks a value up by: HMAC-SHA256 under the key over its
+ * sha256 hex. It checks no key, so a new list entry comes from newEntry.
+ */
 function listedDigest(key, value) {
   return createHmac('sha256', key).update(sha256(value)).digest('hex');
 }
