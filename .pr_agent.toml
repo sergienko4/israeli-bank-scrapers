@@ -36,9 +36,12 @@ num_code_suggestions = 6
 summarize = true
 
 [pr_description]
-# When triggered, qodo can refresh the PR description. Leave off
-# by default to avoid clobbering author-written context.
-publish_description_as_comment = false
+# Post a `/describe` result as a PR comment instead of rewriting the PR
+# title or body, which hold author-written context and the squash-merge
+# subject that release-please reads. A command can still carry its own
+# setting overrides, so who may trigger Qodo is controlled by the
+# installed app, not by this file.
+publish_description_as_comment = true
 add_original_user_description = true
 
 [pr_questions]
