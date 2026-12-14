@@ -25,7 +25,13 @@ import {
   readCredsString,
   skipWarmRestore,
 } from './TokenStrategyFromConfig.shared.js';
-import type { IFlowCapture, IWarmRunArgs, WarmCarry } from './TokenStrategyFromConfig.types.js';
+import type {
+  IFlowCapture,
+  IWarmRunArgs,
+  WarmCarry,
+  WarmPublish,
+  WarmRestore,
+} from './TokenStrategyFromConfig.types.js';
 
 /** A stored token about to be restored as a carry bundle. */
 interface IBundleRestoreArgs extends IWarmRunArgs {
@@ -64,7 +70,7 @@ function bundleExpectation(args: IBundleRestoreArgs): BundleExpectation {
  * @param args - Run, carry-bundle warm start and stored token.
  * @returns The bundle, or the rejection.
  */
-function openStoredBundle(args: IBundleRestoreArgs): Procedure<IWarmBundle> {
+function openStoredBundle(args: IBundleRestoreArgs): Promise<Procedure<IWarmBundle>> {
   const expected = bundleExpectation(args);
   return decodeWarmBundle(args.stored, expected);
 }
@@ -91,8 +97,8 @@ function seedFromBundle(args: IBundleRestoreArgs, opened: IWarmBundle): WarmCarr
  * @param args - Run, carry-bundle warm start and stored token.
  * @returns The starting carry, or false when skipped.
  */
-function restoreBundle(args: IBundleRestoreArgs): WarmCarry | false {
-  const opened = openStoredBundle(args);
+async function restoreBundle(args: IBundleRestoreArgs): WarmRestore {
+  const opened = await openStoredBundle(args);
   if (!isOk(opened)) return skipWarmRestore(args.bundle.credsField, opened.errorMessage);
   return seedFromBundle(args, opened.value);
 }
@@ -147,7 +153,7 @@ function encodeKept(
   args: IWarmRunArgs,
   bundle: ICarryBundleWarmStart,
   carry: BundleCarry,
-): Procedure<string> {
+): Promise<Procedure<string>> {
   const identity = bundleIdentity(args, bundle);
   const cookies = keptJar(args, bundle);
   return encodeWarmBundle(identity, { carry, cookies });
@@ -172,14 +178,14 @@ function bundleIdentity(args: IWarmRunArgs, bundle: ICarryBundleWarmStart): Bund
  * @param capture - The flow's outputs.
  * @returns The token, or '' when a slot is unfilled, unbound or over the limit.
  */
-function exportBundle(
+async function exportBundle(
   args: IWarmRunArgs,
   bundle: ICarryBundleWarmStart,
   capture: IFlowCapture,
-): string {
+): WarmPublish {
   const carry = keptCarry(bundle, capture);
   if (!isOk(carry)) return publishWithin(bundle, carry);
-  const token = encodeKept(args, bundle, carry.value);
+  const token = await encodeKept(args, bundle, carry.value);
   return publishWithin(bundle, token);
 }
 

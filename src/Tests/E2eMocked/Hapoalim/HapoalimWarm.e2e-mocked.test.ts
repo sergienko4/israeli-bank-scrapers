@@ -95,7 +95,7 @@ describe('Hapoalim warm start', () => {
   });
 
   it.each(SKIPPABLE_TOKENS)('skips $label and signs in cold', async stale => {
-    const token = stale.build(cold.token);
+    const token = await stale.build(cold.token);
     const run = await runWarm(token);
     expect(run.result.success).toBe(true);
     expect(run.trail).toEqual([...SIGNED_IN_TRAIL, ...SCRAPE_TRAIL]);

@@ -1,23 +1,24 @@
 /** Pipeline executor — reduces over phases; short-circuits on failure. */
 
+import { ScraperErrorTypes } from '../../../Base/ErrorTypes.js';
 import type {
   IScraperScrapingResult,
   ScraperCredentials,
   ScraperOptions,
 } from '../../../Base/Interface.js';
 import type { LifecyclePromise } from '../../../Base/Interfaces/CallbackTypes.js';
-import ScraperError from '../../../Base/ScraperError.js';
 import { runWithBankContext } from '../../Logging/Debug.js';
 import { retireRunLogger } from '../../Logging/RootLogger.js';
 import { type IEnvironment, readEnvironment } from '../../Types/Environment.js';
 import type { IPipelineContext } from '../../Types/PipelineContext.js';
-import type { Procedure } from '../../Types/Procedure.js';
+import { fail, isOk, type Procedure } from '../../Types/Procedure.js';
 import { isKnownBankSlug } from '../../Types/TraceConfig.js';
 import buildInitialContext from '../PipelineContextFactory.js';
 import type { IPipelineDescriptor } from '../PipelineDescriptor.js';
 import toResult from '../PipelineResult.js';
 import reportCleanupFailure from './CleanupDiagnostic.js';
 import { failedPhase, type IContextTracker, reducePhases, wrapError } from './PipelineReducer.js';
+import enrichInRun from './RunEnrichment.js';
 
 /** Largest delay the platform timer accepts, in milliseconds. */
 const MAX_TIMER_MS = 2_147_483_647;
@@ -125,23 +126,21 @@ function retireLoggerOnThrow<T>(build: () => T): T {
 }
 
 /**
- * Build and register the initial context, retiring the run logger on failure.
+ * Build the initial context, retiring the run logger on failure.
  * @param descriptor - The pipeline to execute.
  * @param credentials - User bank credentials.
- * @returns The registered initial context.
+ * @returns The initial context.
  */
 function buildReadyContext(
   descriptor: IPipelineDescriptor,
   credentials: ScraperCredentials,
 ): IPipelineContext {
   /**
-   * Build the unregistered initial context.
+   * Build the initial context.
    * @returns The initial context.
    */
   const build = (): IPipelineContext => buildInitialContext(descriptor, credentials);
-  const initialCtx = retireLoggerOnThrow(build);
-  registerOrFail(initialCtx);
-  return initialCtx;
+  return retireLoggerOnThrow(build);
 }
 
 /**
@@ -178,6 +177,24 @@ async function runInsideScope(
 }
 
 /**
+ * Enrich the credentials, then build the context and reduce phases. A refused
+ * or failed enrichment ends the run before any context exists, so the run's
+ * logger is retired here instead of by the cleanup.
+ * @param descriptor - The pipeline to execute.
+ * @param credentials - Normalized caller credentials.
+ * @returns Pipeline result Procedure.
+ */
+async function enrichThenRun(
+  descriptor: IPipelineDescriptor,
+  credentials: ScraperCredentials,
+): Promise<Procedure<IPipelineContext>> {
+  const enriched = await enrichInRun(descriptor, credentials);
+  if (isOk(enriched)) return runInsideScope(descriptor, enriched.value);
+  retireRunLogger();
+  return enriched;
+}
+
+/**
  * The deadline signal, when the caller named a usable positive deadline.
  * @param deadlineMs - Whole-run deadline in milliseconds.
  * @returns One signal to combine, or none for an absent or unusable value.
@@ -203,9 +220,11 @@ function runAbortSignal(options: ScraperOptions): AbortSignal | false {
 }
 
 /**
- * Run phase reduction + cleanup inside the bank's async-local log context.
- * The context is built inside the scope so environment-dependent construction
- * (logger, PII policy, client certificate) sees this execution's snapshot.
+ * Run enrichment, phase reduction and cleanup inside the bank's async-local
+ * log context. The run signal is opened first, so the caller's signal and the
+ * deadline bound credential enrichment too. The context is built inside the
+ * scope so environment-dependent construction (logger, PII policy, client
+ * certificate) sees this execution's snapshot.
  * @param descriptor - The pipeline to execute.
  * @param credentials - User bank credentials.
  * @param env - Environment snapshot for this execution.
@@ -217,30 +236,32 @@ function runInBankContext(
   env: IEnvironment,
 ): Promise<Procedure<IPipelineContext>> {
   /**
-   * Build the context and reduce phases inside the scope.
+   * Enrich, build the context and reduce phases inside the scope.
    * @returns Pipeline result Procedure.
    */
-  const run = (): Promise<Procedure<IPipelineContext>> => runInsideScope(descriptor, credentials);
+  const run = (): Promise<Procedure<IPipelineContext>> => enrichThenRun(descriptor, credentials);
   const signal = runAbortSignal(descriptor.options);
   return runWithBankContext(descriptor.options.companyId, run, { env, signal });
 }
 
 /**
- * Validate the bank or fail loudly. There is no run without a bank. The run's
- * own scope carries the bank from here on, so nothing process-global is set.
- * @param ctx - Initial pipeline context carrying companyId.
- * @returns True when the bank is known (throws otherwise).
+ * Refuse a bank the trace layer does not know. There is no run without a bank:
+ * the run's scope names its run folder after the bank, so the check runs
+ * before the scope opens and no code, the enrichment hook included, runs under
+ * an unchecked name. Nothing process-global is set.
+ * @param companyId - The descriptor's bank.
+ * @returns The refusal, or false for a known bank.
  */
-function registerOrFail(ctx: IPipelineContext): true {
-  const isKnown = isKnownBankSlug(ctx.companyId);
-  if (isKnown) return true;
-  const slug = ctx.companyId;
-  const reason = `companyId="${slug}" is not a known TraceConfig slug`;
-  throw new ScraperError(`[PipelineExecutor] No run without bank — ${reason}.`);
+function unknownBankRefusal(companyId: string): Procedure<IPipelineContext> | false {
+  const isKnown = isKnownBankSlug(companyId);
+  if (isKnown) return false;
+  const reason = `companyId="${companyId}" is not a known TraceConfig slug`;
+  return fail(ScraperErrorTypes.Generic, `[PipelineExecutor] No run without bank — ${reason}.`);
 }
 
 /**
- * Execute a pipeline descriptor against credentials.
+ * Execute a pipeline descriptor against credentials. An unknown bank is
+ * refused before the run's scope opens.
  * @param descriptor - The pipeline to execute.
  * @param credentials - User bank credentials.
  * @param env - Environment snapshot; defaults to the process boundary.
@@ -251,6 +272,8 @@ async function executePipeline(
   credentials: ScraperCredentials,
   env: IEnvironment = readEnvironment(),
 ): Promise<IScraperScrapingResult> {
+  const refusal = unknownBankRefusal(descriptor.options.companyId);
+  if (refusal !== false) return toResult(refusal);
   return toResult(await runInBankContext(descriptor, credentials, env));
 }
 

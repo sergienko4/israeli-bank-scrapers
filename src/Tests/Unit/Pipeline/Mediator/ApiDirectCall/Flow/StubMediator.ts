@@ -45,6 +45,8 @@ interface IStubMediatorArgs {
   readonly primeBearer?: string;
   /** Optional override: when set, primeSession resolves this Procedure. */
   readonly primeSession?: Procedure<string>;
+  /** Optional run controller the stub aborts as each apiPost is sent. */
+  readonly abortOnPost?: AbortController;
 }
 
 /**
@@ -127,6 +129,7 @@ function makeApiPost(args: IStubMediatorArgs, next: Dequeue): IApiMediator['apiP
   ): Promise<Procedure<T>> => {
     await Promise.resolve();
     args.captures.push({ url, body, extraHeaders: opts?.extraHeaders, query: opts?.query });
+    args.abortOnPost?.abort();
     return next() as Procedure<T>;
   };
 }

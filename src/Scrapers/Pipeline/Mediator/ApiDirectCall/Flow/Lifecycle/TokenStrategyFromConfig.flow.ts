@@ -8,6 +8,7 @@ import { ScraperErrorTypes } from '../../../../../Base/ErrorTypes.js';
 import { getDebug } from '../../../../Logging/Debug.js';
 import type { Procedure } from '../../../../Types/Procedure.js';
 import { fail, isOk, succeed } from '../../../../Types/Procedure.js';
+import { isRunAborted } from '../../../../Types/RunScope.js';
 import { formatAuthValue } from '../AuthModePolicy.js';
 import handOffCookies from '../CookieHandoff.js';
 import { isBoundWarmToken } from '../WarmStartKind.js';
@@ -31,6 +32,9 @@ import {
 } from './TokenStrategyFromConfig.warm.js';
 
 const LOG = getDebug(import.meta.url);
+
+/** The fixed failure message of a cancelled run. */
+const RUN_ABORT_MESSAGE = 'scrape aborted';
 
 /**
  * Build IRunSmsOtpArgs payload from IRunFlowArgs (passthrough).
@@ -73,14 +77,28 @@ interface IFinishFlowArgs {
 }
 
 /**
+ * Run a step that cannot be interrupted between two abort checks: a cancelled
+ * run never starts it, and a cancellation that lands while it runs wins over
+ * its outcome, so the run stops once the step settles.
+ * @param step - The step, typically one that runs a key derivation.
+ * @returns The step's value, or the cancellation failure.
+ */
+async function unlessAborted<T>(step: () => Promise<T>): Promise<Procedure<T>> {
+  if (isRunAborted()) return fail(ScraperErrorTypes.Timeout, RUN_ABORT_MESSAGE);
+  const value = await step();
+  if (isRunAborted()) return fail(ScraperErrorTypes.Timeout, RUN_ABORT_MESSAGE);
+  return succeed(value);
+}
+
+/**
  * Capture + format the SMS-OTP success result. The long-term token captured
- * is the one the warm-start kind publishes; the cookie hand-off runs after
+ * is the one the warm-start kind published; the cookie hand-off runs after
  * that export, so an `isolate` jar is published before it is emptied.
  * @param input - Run args, slot, and successful flow result.
+ * @param longTermToken - The token the warm-start kind published.
  * @returns Authorization header value.
  */
-function finishFlow(input: IFinishFlowArgs): string {
-  const longTermToken = exportWarmToken(input.args, input.result);
+function finishFlow(input: IFinishFlowArgs, longTermToken: string): string {
   handOffCookies(input.args, input.slot);
   const shouldReplaceEmpty = isBoundWarmToken(input.args.config);
   captureFlowResult(input.slot, { ...input.result, longTermToken }, shouldReplaceEmpty);
@@ -88,6 +106,20 @@ function finishFlow(input: IFinishFlowArgs): string {
   const isCold = isColdStart(input.args);
   if (isCold) input.slot.latestHeaderValue = headerValue;
   return headerValue;
+}
+
+/**
+ * Publish the next warm token, then finish the flow. Minting a bound token
+ * runs a key derivation, so a run cancelled before it or during it drops the
+ * flow's session and publishes nothing.
+ * @param input - Run args, slot, and successful flow result.
+ * @returns Authorization header value, or the cancellation failure.
+ */
+async function finishUnlessAborted(input: IFinishFlowArgs): Promise<Procedure<string>> {
+  const published = await unlessAborted(() => exportWarmToken(input.args, input.result));
+  if (!isOk(published)) return published;
+  const headerValue = finishFlow(input, published.value);
+  return succeed(headerValue);
 }
 
 /**
@@ -137,8 +169,7 @@ async function runFlowAndCapture(
   const flowArgs = toFlowArgs(args);
   const flowProc = await runSmsOtpFlow(flowArgs);
   if (!isOk(flowProc)) return flowProc;
-  const headerValue = finishFlow({ args, slot, result: flowProc.value });
-  return succeed(headerValue);
+  return finishUnlessAborted({ args, slot, result: flowProc.value });
 }
 
 /**
@@ -227,6 +258,24 @@ function openPrimeCycle(args: IPrimeArgs, isAccepted: boolean): true {
 }
 
 /**
+ * Verify the caller's warm seed, then resume from it or run the cold flow.
+ * Verifying a bound token runs a key derivation, so a run cancelled before it
+ * or during it opens no prime cycle and sends nothing.
+ * @param args - Config + bus + ctx + creds + capture slot.
+ * @returns Header-value procedure.
+ */
+async function primeWarmOrCold(args: IPrimeArgs): Promise<Procedure<string>> {
+  const { config, bus, ctx, creds, slot } = args;
+  const restored = await unlessAborted(() => restoreWarmSeed({ config, bus, creds }));
+  if (!isOk(restored)) return restored;
+  const initialCarry = restored.value;
+  openPrimeCycle(args, initialCarry !== false);
+  const flowBase = { config, bus, creds, companyId: ctx.companyId };
+  if (initialCarry === false) return runConfiguredFlow(flowBase, slot);
+  return runWarmAttempt({ ...flowBase, initialCarry }, slot);
+}
+
+/**
  * primeInitial — durable branch when opted in; else warm-start
  * short-circuit; else cold flow.
  * @param args - Config + bus + ctx + creds + capture slot.
@@ -235,12 +284,7 @@ function openPrimeCycle(args: IPrimeArgs, isAccepted: boolean): true {
 async function primeInitialImpl(args: IPrimeArgs): Promise<Procedure<string>> {
   const durable = args.slot.persistentAuth;
   if (durable !== undefined) return primeDurable(args, durable, runConfiguredFlow);
-  const { config, bus, ctx, creds, slot } = args;
-  const flowBase = { config, bus, creds, companyId: ctx.companyId };
-  const initialCarry = restoreWarmSeed({ config, bus, creds });
-  openPrimeCycle(args, initialCarry !== false);
-  if (initialCarry === false) return runConfiguredFlow(flowBase, slot);
-  return runWarmAttempt({ ...flowBase, initialCarry }, slot);
+  return primeWarmOrCold(args);
 }
 
 /**

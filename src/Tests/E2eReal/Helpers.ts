@@ -16,8 +16,11 @@ type WarmBundleExpectation = Parameters<typeof decodeWarmBundle>[1];
  * @param expectation - Provider, accounts, slots, jar flag and size limit.
  * @returns The inner device key.
  */
-export function innerKeyOf(token: string, expectation: WarmBundleExpectation): string {
-  const decoded = decodeWarmBundle(token, expectation);
+export async function innerKeyOf(
+  token: string,
+  expectation: WarmBundleExpectation,
+): Promise<string> {
+  const decoded = await decodeWarmBundle(token, expectation);
   if (!decoded.success) throw new TypeError(decoded.errorMessage);
   return decoded.value.carry.key;
 }

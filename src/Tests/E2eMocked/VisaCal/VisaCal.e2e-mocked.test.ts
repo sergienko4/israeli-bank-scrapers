@@ -141,8 +141,8 @@ function isSent(calls: readonly IRecordedCall[], value: string): boolean {
  * @param token - Published opaque token.
  * @returns The hash the caller would store.
  */
-function persistedRaw(token: string): string {
-  const decoded = decodeRawCarry(token, {
+async function persistedRaw(token: string): Promise<string> {
+  const decoded = await decodeRawCarry(token, {
     provider: 'visacal',
     accounts: [VISACAL_MOCK_CREDS.username],
     tagKey: VISACAL_MOCK_CREDS.password,
@@ -200,7 +200,7 @@ describe('Visa Cal browserless login', () => {
 
   it("uses a cold run's rotated hash on the next warm run", async () => {
     const [cold, warm] = await runColdThenWarm();
-    const persisted = persistedRaw(cold.result.persistentOtpToken ?? '');
+    const persisted = await persistedRaw(cold.result.persistentOtpToken ?? '');
     expect(persisted).toBe(COLD_RUN_HASH);
     expect(warm.result.success).toBe(true);
     expect(warm.steps).toEqual(['bioLogin']);
@@ -213,7 +213,7 @@ describe('Visa Cal browserless login', () => {
     const run = await runCal(creds);
     expect(run.result.success).toBe(true);
     expect(run.steps).toEqual(['bioLogin', 'regularLogin', 'bioLogin']);
-    const persisted = persistedRaw(run.result.persistentOtpToken ?? '');
+    const persisted = await persistedRaw(run.result.persistentOtpToken ?? '');
     expect(persisted).toBe(COLD_RUN_HASH);
   });
 

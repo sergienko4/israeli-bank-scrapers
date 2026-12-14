@@ -2,11 +2,11 @@
  * WarmCookieJar — the warm token of a cookie-session bank. Such a bank has no
  * bearer to replay, so the token is the session jar itself.
  *
- * <p>Wire form: `v1.` + unpadded base64url over UTF-8 JSON `{p, a, n, c}` —
- * the provider tag, a 16-hex tag of the trimmed account (keyed HMAC from a
- * scrypt-derived password/fallback key and the per-token nonce `n`, legacy
- * SHA-256 otherwise; never the account itself), and the cookies in creation
- * order. Only the cookie fields of
+ * <p>Wire form: `v1.` + unpadded base64url over UTF-8 JSON `{p, a, n, k, c}`
+ * — the provider tag, a 16-hex tag of the trimmed account (keyed HMAC from a
+ * scrypt-derived password/fallback key, the per-token nonce `n` and the scrypt
+ * cost `k`, legacy SHA-256 otherwise; never the account itself), and the
+ * cookies in creation order. Only the cookie fields of
  * {@link IStoredCookie} travel; anything else is dropped on both sides.
  *
  * <p>A token failing any check is refused with a reason from
@@ -24,10 +24,12 @@ import type { JsonUnknown } from '../../../Types/JsonValue.js';
 import type { Procedure } from '../../../Types/Procedure.js';
 import { fail, isOk, succeed } from '../../../Types/Procedure.js';
 import {
+  hasTagFields,
   identityMatches,
   isListValue,
   isRecordValue,
   isStoredCookie,
+  type ITagFields,
   parseJsonBody,
   projectCookie,
   tagFields,
@@ -52,12 +54,16 @@ interface IWarmJarExpectation extends IWarmJarIdentity {
 type StoredJar = readonly IStoredCookie[];
 
 /** The decoded `v1` envelope. */
-interface IJarEnvelope {
+interface IJarEnvelope extends ITagFields {
   readonly p: string;
-  readonly a: string;
-  readonly n?: string;
   readonly c: StoredJar;
 }
+
+/** A jar or its rejection, once the tag is checked. */
+type JarOutcome = Promise<Procedure<StoredJar>>;
+
+/** A token or its rejection, once the tag is derived. */
+type TokenOutcome = Promise<Procedure<string>>;
 
 /** Why a stored jar was refused — logged as-is, so never a value. */
 const WARM_JAR_REJECTIONS = {
@@ -85,12 +91,12 @@ function reject(reason: WarmJarRejection): Procedure<never> {
 /**
  * Whether a parsed value is a `v1` envelope.
  * @param value - Parsed token body.
- * @returns True for `{p: string, a: string, c: cookie[]}`.
+ * @returns True for `{p: string, c: cookie[]}` with checkable tag fields.
  */
 function isJarEnvelope(value: JsonUnknown): value is IJarEnvelope {
   if (!isRecordValue(value)) return false;
   const cookies = value.c;
-  const isTagged = typeof value.p === 'string' && typeof value.a === 'string';
+  const isTagged = typeof value.p === 'string' && hasTagFields(value);
   return isTagged && isListValue(cookies) && cookies.every(isStoredCookie);
 }
 
@@ -114,13 +120,12 @@ function unwrapBody(token: string, maxChars: number): Procedure<string> {
  * @param expected - Expected provider and account.
  * @returns The cookies, or the first failing check's rejection.
  */
-function checkEnvelope(value: JsonUnknown, expected: IWarmJarIdentity): Procedure<StoredJar> {
+async function checkEnvelope(value: JsonUnknown, expected: IWarmJarIdentity): JarOutcome {
   if (!isJarEnvelope(value)) return reject('schema');
   if (value.p !== expected.provider) return reject('provider');
   const normalized = expected.account.trim();
-  const nonce = typeof value.n === 'string' ? value.n : '';
-  const key = nonce.length > 0 ? (expected.tagKey ?? '') : '';
-  if (!identityMatches(value.a, normalized, { key, salt: nonce })) return reject('account');
+  const isOwner = await identityMatches(value, normalized, expected.tagKey);
+  if (!isOwner) return reject('account');
   const cookies = value.c.map(projectCookie);
   return succeed(cookies);
 }
@@ -140,11 +145,12 @@ function isUnbound(account: string): boolean {
  * @param cookies - The jar, in creation order.
  * @returns A `v1.` token, or the `unbound` rejection for a blank account.
  */
-function encodeWarmJar(identity: IWarmJarIdentity, cookies: StoredJar): Procedure<string> {
+async function encodeWarmJar(identity: IWarmJarIdentity, cookies: StoredJar): TokenOutcome {
   if (isUnbound(identity.account)) return reject('unbound');
   const account = identity.account.trim();
-  const tag = tagFields(account, identity.tagKey ?? '');
-  const envelope: IJarEnvelope = { p: identity.provider, ...tag, c: cookies.map(projectCookie) };
+  const jar = cookies.map(projectCookie);
+  const tag = await tagFields(account, identity.tagKey);
+  const envelope: IJarEnvelope = { p: identity.provider, ...tag, c: jar };
   const json = JSON.stringify(envelope);
   const token = wrapJsonText(json);
   return succeed(token);
@@ -157,7 +163,7 @@ function encodeWarmJar(identity: IWarmJarIdentity, cookies: StoredJar): Procedur
  * @param expected - Expected provider, account and size limit.
  * @returns The cookies, or the first failing check's rejection.
  */
-function decodeWarmJar(token: string, expected: IWarmJarExpectation): Procedure<StoredJar> {
+async function decodeWarmJar(token: string, expected: IWarmJarExpectation): JarOutcome {
   if (isUnbound(expected.account)) return reject('unbound');
   const text = unwrapBody(token, expected.maxChars);
   if (!isOk(text)) return text;

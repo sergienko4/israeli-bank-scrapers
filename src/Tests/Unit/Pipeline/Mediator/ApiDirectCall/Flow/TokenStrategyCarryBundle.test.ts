@@ -159,19 +159,22 @@ function bundleConfig(opts: IBundleOpts = {}): IApiDirectCallConfig {
  * @param hasCookies - Whether the bundle carries the jar.
  * @returns A `v1.` token.
  */
-function bundleToken(clientId: string, hasCookies = true): string {
+async function bundleToken(clientId: string, hasCookies = true): Promise<string> {
   const cookies = hasCookies ? WARM_COOKIES : false;
-  const token = CODEC.encodeWarmBundle(IDENTITY, { carry: { clientId }, cookies });
+  const token = await CODEC.encodeWarmBundle(IDENTITY, { carry: { clientId }, cookies });
   assertOk(token);
   return token.value;
 }
 
-const STORED = bundleToken(STORED_CLIENT);
+const STORED = await bundleToken(STORED_CLIENT);
 /** What a cold login publishes: the login's slot and the jar it ends with. */
-const PUBLISHED = bundleToken(LOGIN_CLIENT);
+const PUBLISHED = await bundleToken(LOGIN_CLIENT);
 
 /** A decoded published bundle. */
-type DecodedBundle = Extract<ReturnType<typeof CODEC.decodeWarmBundle>, { success: true }>['value'];
+type DecodedBundle = Extract<
+  Awaited<ReturnType<typeof CODEC.decodeWarmBundle>>,
+  { success: true }
+>['value'];
 
 /**
  * Decode a token the strategy published.
@@ -179,8 +182,8 @@ type DecodedBundle = Extract<ReturnType<typeof CODEC.decodeWarmBundle>, { succes
  * @param hasCookies - Whether the config keeps the jar.
  * @returns The decoded bundle.
  */
-function decodePublished(token: string, hasCookies = true): DecodedBundle {
-  const decoded = CODEC.decodeWarmBundle(token, {
+async function decodePublished(token: string, hasCookies = true): Promise<DecodedBundle> {
+  const decoded = await CODEC.decodeWarmBundle(token, {
     provider: PROVIDER,
     accounts: [NUM, NATIONAL_ID],
     slots: ['clientId'],
@@ -205,6 +208,8 @@ interface IBundleRunArgs extends IBundleOpts {
   readonly hasSession?: boolean;
   /** Cookie session to use instead of the spy's. */
   readonly session?: ICookieSession;
+  /** Run controller to abort as each request is sent. */
+  readonly abortOnPost?: AbortController;
 }
 
 /**
@@ -213,8 +218,9 @@ interface IBundleRunArgs extends IBundleOpts {
  * @returns The run's parts.
  */
 function makeRun(args: IBundleRunArgs): IBundleRun {
+  const { responses, abortOnPost } = args;
   const captures: IApiPostCapture[] = [];
-  const stub = makeStubMediator({ responses: args.responses, captures });
+  const stub = makeStubMediator({ responses, captures, abortOnPost });
   const jar = makeJarSpy(captures, WARM_COOKIES);
   const cookies = args.session ?? jar.session;
   const bus = args.hasSession === false ? stub : { ...stub, cookies, clientCert: jar.cert };
@@ -291,7 +297,7 @@ describe('carry-bundle warm restore', () => {
 
   it('seeds the carry alone when the bundle keeps no jar', async (): Promise<void> => {
     const run = makeRun({ responses: [TOKEN_OK], hasCookies: false, hasSession: false });
-    const stored = bundleToken(STORED_CLIENT, false);
+    const stored = await bundleToken(STORED_CLIENT, false);
     const creds = credsWith(stored);
     const proc = await run.strategy.primeInitial(run.bus, CTX, creds);
     assertOk(proc);
@@ -334,7 +340,7 @@ describe('carry-bundle warm export', () => {
     const proc = await run.strategy.primeFresh(run.bus, CTX, creds);
     assertOk(proc);
     const published = run.strategy.getLatestLongTermToken();
-    const decoded = decodePublished(published);
+    const decoded = await decodePublished(published);
     expect(published).toHaveLength(PUBLISHED.length);
     expect(decoded.carry.clientId).toBe(LOGIN_CLIENT);
     expect(decoded.cookies).toEqual(WARM_COOKIES);
@@ -347,7 +353,7 @@ describe('carry-bundle warm export', () => {
     const proc = await run.strategy.primeFresh(run.bus, CTX, creds);
     assertOk(proc);
     const published = run.strategy.getLatestLongTermToken();
-    const decoded = decodePublished(published, false);
+    const decoded = await decodePublished(published, false);
     expect(decoded.carry.clientId).toBe(LOGIN_CLIENT);
     expect(decoded.cookies).toBe(false);
   });
@@ -457,12 +463,12 @@ describe('carry-bundle coldFallback', () => {
 
   it('any: a cancelled warm login does not escalate to a cold login', async (): Promise<void> => {
     const warmFail = fail(ScraperErrorTypes.Timeout, `${WARM_CALL} timed out`);
-    const run = makeRun({ responses: [warmFail] });
-    const creds = credsWith(STORED);
     const controller = new AbortController();
-    controller.abort();
+    const responses = [warmFail, REGISTER_OK, TOKEN_OK];
+    const run = makeRun({ responses, abortOnPost: controller });
+    const creds = credsWith(STORED);
     /**
-     * Resolve inside the aborted scope.
+     * Resolve in a run cancelled as its warm step is sent.
      * @returns The header value or the warm failure.
      */
     const work = (): Promise<Procedure<string>> => resolveVia(run, creds);
@@ -481,7 +487,7 @@ describe('carry-bundle cookie hand-off', () => {
     const proc = await run.strategy.primeInitial(run.bus, CTX, creds);
     assertOk(proc);
     const published = run.strategy.getLatestLongTermToken();
-    const decoded = decodePublished(published);
+    const decoded = await decodePublished(published);
     const left = domain.jar.exportAll();
     const bancsHeader = domain.jar.header(BANCS_URL);
     expect(decoded.carry.clientId).toBe(STORED_CLIENT);

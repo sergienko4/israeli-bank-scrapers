@@ -13,6 +13,14 @@ Raised from `>= 22.14.0` in 9.0.0. Enforced by the `engines` field, so npm warns
 
 ## Release notes
 
+### Unreleased - Warm-start account tags cost more to guess against
+
+**Impact:** Behavior
+
+New keyed warm-start tokens derive their account-tag key with scrypt at N = 2^17 instead of 2^14 and record that cost in the token as `k`. Whoever holds a token can test password guesses against its tag offline, so each guess now costs eight times the work. Each open or publish of a keyed token runs one derivation: about 128 MiB of memory and, on current hardware, roughly half a second, off the event loop. Credential enrichment, which can run one derivation, now counts against `deadlineMs`. An aborted scrape starts no derivation, whether for enrichment, to check a stored token or to publish the next one, and an abort during one discards its result, so the scrape hands back no new token. If scrypt cannot get that memory, the scrape resolves with a GENERIC failure; it does not reject. Tokens minted by earlier versions still open, checked at their original cost, and are replaced on the next publish. A token naming any other cost, or a raw-carry envelope with a field it does not define, is refused and costs one cold login. Earlier library versions refuse the new keyed tokens, so a downgrade also costs one cold login.
+
+**What to do:** Keep storing `persistentOtpToken` and passing it back unchanged. Allow about 128 MiB more memory per concurrent scrape. After a downgrade, expect one cold login, with its SMS code where the bank sends one.
+
 ### Unreleased - The default forensic run root is random per process
 
 **Impact:** Behavior

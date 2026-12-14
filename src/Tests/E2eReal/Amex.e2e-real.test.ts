@@ -97,8 +97,8 @@ DESCRIBE_IF('E2E: Amex (real credentials, API-direct)', () => {
       hasCookies: true,
       maxChars: 16384,
     } as const;
-    const innerCold = innerKeyOf(coldKey, expectation);
-    const innerWarm = innerKeyOf(warmKey, expectation);
+    const innerCold = await innerKeyOf(coldKey, expectation);
+    const innerWarm = await innerKeyOf(warmKey, expectation);
     expect(innerWarm).toBe(innerCold);
     logScrapedTransactions(warm);
   });

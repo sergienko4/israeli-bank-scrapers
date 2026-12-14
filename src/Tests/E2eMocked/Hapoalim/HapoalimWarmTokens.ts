@@ -31,7 +31,7 @@ export interface IStaleToken {
   /** What the skip logs: the reason, never the token. */
   readonly logged: string;
   /** Builds the token from a real cold-run token. */
-  readonly build: (coldToken: string) => string;
+  readonly build: (coldToken: string) => string | Promise<string>;
 }
 
 /**
@@ -50,7 +50,7 @@ function hapoalimWarm(): ICarryBundleWarmStart {
  * @param owner - The owner the new token claims.
  * @returns The same seed and cookies under the new owner.
  */
-function reboundToken(coldToken: string, owner: Partial<ITokenOwner>): string {
+async function reboundToken(coldToken: string, owner: Partial<ITokenOwner>): Promise<string> {
   const warm = hapoalimWarm();
   const own = { provider: warm.provider, account: HAPOALIM_MOCK_CREDS.userCode };
   const target = { ...own, ...owner };
@@ -62,14 +62,14 @@ function reboundToken(coldToken: string, owner: Partial<ITokenOwner>): string {
     hasCookies: warm.cookies,
     maxChars: warm.maxTokenChars,
   };
-  const bundle = decodeWarmBundle(coldToken, expected);
+  const bundle = await decodeWarmBundle(coldToken, expected);
   if (!isOk(bundle)) throw new ScraperError(bundle.errorMessage);
   const identity = {
     provider: target.provider,
     accounts: [target.account],
     tagKey: HAPOALIM_MOCK_CREDS.password,
   };
-  const rebound = encodeWarmBundle(identity, bundle.value);
+  const rebound = await encodeWarmBundle(identity, bundle.value);
   if (!isOk(rebound)) throw new ScraperError(rebound.errorMessage);
   return rebound.value;
 }
@@ -100,7 +100,7 @@ const SCHEMALESS_TOKEN = `v1.${Buffer.from('{"p":1}').toString('base64url')}`;
  * @param coldToken - The token a cold run published.
  * @returns The re-bound token.
  */
-function otherAccountToken(coldToken: string): string {
+function otherAccountToken(coldToken: string): Promise<string> {
   return reboundToken(coldToken, { account: 'syn-hp-other-user' });
 }
 
@@ -109,7 +109,7 @@ function otherAccountToken(coldToken: string): string {
  * @param coldToken - The token a cold run published.
  * @returns The re-bound token.
  */
-function otherProviderToken(coldToken: string): string {
+function otherProviderToken(coldToken: string): Promise<string> {
   return reboundToken(coldToken, { provider: 'syn-other-bank' });
 }
 

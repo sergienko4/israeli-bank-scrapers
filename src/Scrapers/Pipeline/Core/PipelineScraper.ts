@@ -48,35 +48,6 @@ function snapshotOptions(options: ScraperOptions): ScraperOptions {
   }
 }
 
-/**
- * Let the bank fill credentials it can derive itself, when it declares a hook.
- * @param descriptor - Built pipeline descriptor.
- * @param credentials - Normalized caller credentials.
- * @returns The enriched credentials, or the hook's failure.
- */
-function enrichedCredentials(
-  descriptor: IPipelineDescriptor,
-  credentials: ScraperCredentials,
-): Procedure<ScraperCredentials> {
-  if (descriptor.enrichCredentials === undefined) return succeed(credentials);
-  return descriptor.enrichCredentials(credentials);
-}
-
-/**
- * Enrich credentials, then run the descriptor.
- * @param descriptor - Built pipeline descriptor.
- * @param credentials - Normalized caller credentials.
- * @returns Legacy scrape result.
- */
-async function runEnriched(
-  descriptor: IPipelineDescriptor,
-  credentials: ScraperCredentials,
-): Promise<IScraperScrapingResult> {
-  const enriched = enrichedCredentials(descriptor, credentials);
-  if (!isOk(enriched)) return toLegacy(enriched);
-  return executePipeline(descriptor, enriched.value);
-}
-
 /** IScraper adapter — wraps pipeline execution for backward compatibility. */
 class PipelineScraper<TCredentials extends ScraperCredentials> implements IScraper<TCredentials> {
   private readonly _emitter = new EventEmitter();
@@ -129,12 +100,6 @@ function refuseNonObject(credentials: unknown): IScraperScrapingResult | false {
 }
 
 /**
- * Validate the public boundary, then enrich and run the descriptor.
- * @param descriptor - Built pipeline descriptor.
- * @param credentials - User bank credentials.
- * @returns Legacy scrape result.
- */
-/**
  * Normalize aliases, then validate the boundary.
  * @param descriptor - Built pipeline descriptor.
  * @param credentials - User bank credentials.
@@ -151,7 +116,8 @@ function normalizedWithBoundary(
 }
 
 /**
- * Validate the public boundary, then enrich and run the descriptor.
+ * Validate the public boundary, then run the descriptor; the executor enriches
+ * the credentials inside the run.
  * @param descriptor - Built pipeline descriptor.
  * @param credentials - User bank credentials.
  * @returns Legacy scrape result.
@@ -164,7 +130,7 @@ async function runDescriptor(
   if (refused !== false) return refused;
   const ready = normalizedWithBoundary(descriptor, credentials);
   if (!isOk(ready)) return toLegacy(ready);
-  return runEnriched(descriptor, ready.value);
+  return executePipeline(descriptor, ready.value);
 }
 
 export default PipelineScraper;

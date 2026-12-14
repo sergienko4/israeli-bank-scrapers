@@ -5,7 +5,8 @@
  * own envelope, check order and rejection texts.
  */
 
-import { createHash, createHmac, randomBytes, scryptSync } from 'node:crypto';
+import { createHash, createHmac, randomBytes, scrypt, type ScryptOptions } from 'node:crypto';
+import { promisify } from 'node:util';
 
 import type { IStoredCookie } from '../../../Types/Domain/CookieSession.js';
 import type { JsonUnknown, JsonUnknownList, JsonUnknownRecord } from '../../../Types/JsonValue.js';
@@ -15,10 +16,21 @@ import { succeed } from '../../../Types/Procedure.js';
 /** Every warm token version starts with this. */
 const WARM_TOKEN_PREFIX = 'v1.';
 const IDENTITY_TAG_CHARS = 16;
-/** Fallback domain salt for a key passed without a per-token nonce. */
-const TAG_KEY_FALLBACK_SALT = 'israeli-bank-scrapers/warm-token-account-tag/v1';
 const TAG_KEY_BYTES = 32;
 const TAG_SALT_BYTES = 16;
+/** log2 of the scrypt cost a keyed tag is minted at; stored as `k`. */
+const TAG_COST_LOG2 = 17;
+/** log2 of the cost of a keyed tag minted before `k` was stored. */
+const LEGACY_TAG_COST_LOG2 = 14;
+/** scrypt block size; parallelism is 1. */
+const SCRYPT_BLOCK_SIZE = 8;
+/** One derivation at 2^17 needs about 128 MiB, above Node's 32 MiB default. */
+const TAG_MAX_MEMORY_BYTES = 256 * 1024 * 1024;
+/** Typed explicitly: inference would bind the overload without options. */
+const SCRYPT_ASYNC = promisify<string, string, number, ScryptOptions, Buffer>(scrypt);
+
+/** A scrypt cost a tag check may run at. */
+type TagCostLog2 = typeof TAG_COST_LOG2 | typeof LEGACY_TAG_COST_LOG2;
 
 /** The JS type of every cookie field; also the field whitelist. */
 const COOKIE_FIELD_TYPES: Readonly<Record<keyof IStoredCookie, 'string' | 'boolean' | 'number'>> = {
@@ -33,10 +45,18 @@ const COOKIE_FIELD_TYPES: Readonly<Record<keyof IStoredCookie, 'string' | 'boole
 
 const COOKIE_FIELDS = Object.keys(COOKIE_FIELD_TYPES) as readonly (keyof IStoredCookie)[];
 
-/** Optional key material for a tag check. */
-interface ITagKeyOptions {
-  readonly key?: string;
-  readonly salt?: string;
+/** An envelope's account tag and, when keyed, its nonce and stored cost. */
+interface ITagFields {
+  readonly a: string;
+  readonly n?: string;
+  readonly k?: typeof TAG_COST_LOG2;
+}
+
+/** What one keyed tag is derived from. */
+interface ITagKey {
+  readonly key: string;
+  readonly salt: string;
+  readonly costLog2: TagCostLog2;
 }
 
 /**
@@ -49,55 +69,74 @@ function randomSalt(): string {
 }
 
 /**
- * Derive the HMAC key from a caller or bank key. scrypt is deliberate: the
- * tag is a binding, not password storage, but a fast hash would make a stolen
- * token cheap to test against a password list offline.
- * @param key - Non-empty tag key.
- * @param salt - Per-token nonce; '' uses the domain fallback.
- * @returns A 32-byte derived key.
+ * The legacy unkeyed tag, still accepted from a token minted without a key.
+ * @param text - Identity text, already normalized by the codec.
+ * @returns First 16 hex chars of its SHA-256.
  */
-function tagKeyBytes(key: string, salt: string): Buffer {
-  const effectiveSalt = salt.length > 0 ? salt : TAG_KEY_FALLBACK_SALT;
-  return scryptSync(key, effectiveSalt, TAG_KEY_BYTES);
+function unkeyedTag(text: string): string {
+  const digest = createHash('sha256').update(text, 'utf8').digest('hex');
+  return digest.slice(0, IDENTITY_TAG_CHARS);
 }
 
 /**
- * Tag an identity without storing it. A key makes the tag an HMAC-SHA256
- * that only the same password or bank fallback reproduces; no key keeps the
- * legacy unkeyed SHA-256, so older tokens stay readable.
- * @param text - Identity text, already normalized by the codec.
- * @param key - Optional password or bank-configured fallback.
- * @param salt - Per-token nonce; '' uses the domain fallback.
- * @returns First 16 hex chars of the digest.
+ * The scrypt parameters for one cost.
+ * @param costLog2 - log2 of the cost N.
+ * @returns N, block size, parallelism and the memory ceiling.
  */
-function identityTag(text: string, key = '', salt = ''): string {
-  if (key.length === 0) {
-    const legacy = createHash('sha256').update(text, 'utf8').digest('hex');
-    return legacy.slice(0, IDENTITY_TAG_CHARS);
-  }
-  const bytes = tagKeyBytes(key, salt);
-  const keyed = createHmac('sha256', bytes).update(text, 'utf8').digest('hex');
-  return keyed.slice(0, IDENTITY_TAG_CHARS);
+function scryptOptionsOf(costLog2: TagCostLog2): ScryptOptions {
+  const cost = 2 ** costLog2;
+  return { N: cost, r: SCRYPT_BLOCK_SIZE, p: 1, maxmem: TAG_MAX_MEMORY_BYTES };
 }
 
 /**
- * Whether a stored tag matches the identity under the current key. The
- * legacy unkeyed tag is always accepted, so a token minted before keying
- * still opens once and is replaced with a keyed token on the next export.
- * @param tag - Stored tag.
+ * The keyed tag: an HMAC-SHA256 under a key scrypt derives from the password
+ * or bank fallback. The tag is a password verifier — whoever holds the token
+ * can test guesses offline — so each guess costs one scrypt derivation.
  * @param text - Identity text, already normalized by the codec.
- * @param options - Password/fallback key and per-token nonce.
- * @returns True when the tag is the keyed or legacy digest.
+ * @param tagKey - Key, per-token nonce and cost.
+ * @returns First 16 hex chars of the HMAC.
+ * @throws When scrypt cannot allocate its memory.
  */
-function identityMatches(tag: string, text: string, options: ITagKeyOptions = {}): boolean {
-  const key = options.key ?? '';
-  const salt = options.salt ?? '';
+async function keyedTag(text: string, tagKey: ITagKey): Promise<string> {
+  const options = scryptOptionsOf(tagKey.costLog2);
+  const derived = await SCRYPT_ASYNC(tagKey.key, tagKey.salt, TAG_KEY_BYTES, options);
+  const digest = createHmac('sha256', derived).update(text, 'utf8').digest('hex');
+  return digest.slice(0, IDENTITY_TAG_CHARS);
+}
+
+/**
+ * Whether an envelope's tag fields are well-formed: `a` is text, `n` is
+ * absent or text, and `k` is absent or the minted cost beside a nonce. Any
+ * other cost is refused before a derivation runs, so a crafted token cannot
+ * choose the work or memory a check spends.
+ * @param record - Parsed envelope.
+ * @returns True when the tag fields can be checked.
+ */
+function hasTagFields(record: JsonUnknownRecord): boolean {
+  if (typeof record.a !== 'string') return false;
+  if (record.k === undefined) return record.n === undefined || typeof record.n === 'string';
+  return record.k === TAG_COST_LOG2 && typeof record.n === 'string' && record.n.length > 0;
+}
+
+/**
+ * Whether a stored tag matches the identity under the current key. A token
+ * without a nonce carries the legacy unkeyed tag, so a token minted before
+ * keying still opens once and is replaced on the next export; one with a
+ * nonce is checked at its stored cost, or 2^14 when it names none.
+ * @param envelope - Tag fields that passed {@link hasTagFields}.
+ * @param text - Identity text, already normalized by the codec.
+ * @param tagKey - Password or bank fallback; '' when neither is supplied.
+ * @returns True when the tag is the expected digest.
+ */
+async function identityMatches(envelope: ITagFields, text: string, tagKey = ''): Promise<boolean> {
+  const salt = envelope.n ?? '';
+  if (salt.length === 0) return envelope.a === unkeyedTag(text);
   // A nonce-bearing envelope must carry a keyed tag; accepting the legacy
   // digest here would let a downgraded token keep the nonce but lose the key.
-  if (salt.length > 0) return key.length > 0 && tag === identityTag(text, key, salt);
-  if (tag === identityTag(text)) return true;
-  if (key.length === 0) return false;
-  return tag === identityTag(text, key);
+  if (tagKey.length === 0) return false;
+  const costLog2 = envelope.k ?? LEGACY_TAG_COST_LOG2;
+  const expected = await keyedTag(text, { key: tagKey, salt, costLog2 });
+  return envelope.a === expected;
 }
 
 /**
@@ -111,32 +150,33 @@ function accountsJson(accounts: readonly string[]): string {
 }
 
 /**
- * Build the account-tag fields of an envelope. A key adds a fresh nonce and
- * a keyed tag; no key keeps the legacy unkeyed tag and writes no nonce.
+ * Build the account-tag fields of an envelope. A key adds a fresh nonce, a
+ * keyed tag and its cost; no key keeps the legacy unkeyed tag alone.
  * @param text - Identity text, already normalized.
  * @param key - Password or bank fallback key; '' for the legacy tag.
- * @returns The `a` tag and, only when keyed, the `n` nonce.
+ * @returns The `a` tag and, only when keyed, the `n` nonce and `k` cost.
  */
-function tagFields(text: string, key: string): { readonly a: string; readonly n?: string } {
-  if (key.length === 0) return { a: identityTag(text) };
+async function tagFields(text: string, key = ''): Promise<ITagFields> {
+  if (key.length === 0) return { a: unkeyedTag(text) };
   const n = randomSalt();
-  return { a: identityTag(text, key, n), n };
+  const a = await keyedTag(text, { key, salt: n, costLog2: TAG_COST_LOG2 });
+  return { a, n, k: TAG_COST_LOG2 };
 }
 
 /**
  * Whether a stored tag covers the expected accounts under the current key.
- * @param tag - Stored account tag.
+ * @param envelope - Tag fields that passed {@link hasTagFields}.
  * @param accounts - Expected account values.
- * @param options - Password/fallback key and per-token nonce.
- * @returns True for the keyed or legacy tag.
+ * @param tagKey - Password or bank fallback; '' when neither is supplied.
+ * @returns True for the expected keyed or legacy tag.
  */
 function accountsMatch(
-  tag: string,
+  envelope: ITagFields,
   accounts: readonly string[],
-  options: ITagKeyOptions = {},
-): boolean {
+  tagKey = '',
+): Promise<boolean> {
   const json = accountsJson(accounts);
-  return identityMatches(tag, json, options);
+  return identityMatches(envelope, json, tagKey);
 }
 
 /**
@@ -214,9 +254,11 @@ function parseJsonBody(text: string, failure: Procedure<never>): Procedure<JsonU
   }
 }
 
+export type { ITagFields };
 export {
   accountsJson,
   accountsMatch,
+  hasTagFields,
   identityMatches,
   isListValue,
   isRecordValue,

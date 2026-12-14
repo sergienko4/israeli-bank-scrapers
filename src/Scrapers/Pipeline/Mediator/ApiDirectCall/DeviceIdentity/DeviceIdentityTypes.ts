@@ -55,7 +55,7 @@ interface IDeviceIdentityProvider {
    * @param credentials - Caller credentials.
    * @returns Enriched credentials, or a typed failure.
    */
-  ensure(credentials: ScraperCredentials): Procedure<ScraperCredentials>;
+  ensure(credentials: ScraperCredentials): Promise<Procedure<ScraperCredentials>>;
 }
 
 export type { IDeviceIdentityProvider, IDeviceNetwork, IDeviceProfile, IDeviceSignatureFormat };

@@ -10,7 +10,7 @@ import { ScraperErrorTypes } from '../../../../../Base/ErrorTypes.js';
 import describeJsonParseFailure from '../../../../Types/JsonParseFailure.js';
 import type { Procedure } from '../../../../Types/Procedure.js';
 import { fail, isOk, succeed } from '../../../../Types/Procedure.js';
-import type { IApiDirectCallConfig } from '../../ConfigContracts/index.js';
+import { carryWarmOf } from '../WarmStartKind.js';
 import {
   evalRandomBootstrap,
   isRandomBootstrap,
@@ -20,11 +20,11 @@ import type {
   Creds,
   IJwtClaimArgs,
   IMakeJwtClaimArgs,
+  ISeedScope,
   IStepJsonPathArgs,
   IWalkJsonCtx,
   SeedCarryBootstrapKind,
 } from './FlowInitCarry.types.js';
-import unwrapWarmValue from './FlowInitCarry.warm.js';
 
 /** Hex prefix length produced by the `'sha256-prefix-16'` bootstrap. */
 const SHA256_PREFIX_LENGTH = 16;
@@ -137,91 +137,107 @@ function decodeJwtPayload(jwt: string): Procedure<unknown> {
   return tryParseJwtSegment(payloadB64);
 }
 
+/** Where a jwt-claim reads its JWT, and the name a failure gives it. */
+interface IJwtSource {
+  readonly name: string;
+  readonly value: unknown;
+}
+
+/**
+ * Where a jwt-claim reads its JWT. The carry warm start's own creds field
+ * holds the stored token, which the warm restore has already opened and
+ * checked into the carry, so that field is read from the carry: a cold start
+ * or a refused token leaves no claim. Any other field is read from creds.
+ * @param args - Bootstrap args bundle.
+ * @returns The source's name and value.
+ */
+function jwtSourceOf(args: IJwtClaimArgs): IJwtSource {
+  const { creds, config, carry } = args.scope;
+  const warm = carryWarmOf(config);
+  if (warm !== false && warm.credsField === args.from) {
+    return { name: `carry.${warm.carryField}`, value: carry[warm.carryField] };
+  }
+  return { name: `creds.${args.from}`, value: creds[args.from] };
+}
+
 /**
  * Surface a missing/empty source — strict fails fast, optional yields ''.
  * @param args - Args bundle.
+ * @param name - The source's name, for the failure.
  * @returns Procedure with empty string (optional) or fail (strict).
  */
-function emptySourceOutcome(args: IJwtClaimArgs): Procedure<string> {
+function emptySourceOutcome(args: IJwtClaimArgs, name: string): Procedure<string> {
   if (args.optional) return succeed('');
-  const reason = `jwt-claim bootstrap: creds.${args.from} missing or empty`;
+  const reason = `jwt-claim bootstrap: ${name} missing or empty`;
   return fail(ScraperErrorTypes.Generic, reason);
 }
 
 /**
- * Decode the JWT in `creds[args.from]` and walk to `args.claim`.
- * @param args - Bootstrap args bundle.
- * @param raw - Stored creds value.
+ * Decode a JWT and walk to one claim.
+ * @param jwt - Compact JWT.
+ * @param claim - Dotted path into the payload.
  * @returns Procedure with the leaf string.
  */
-function decodedWarmJwt(args: IJwtClaimArgs, raw: string): Procedure<string> {
-  const unwrapped = unwrapWarmValue(args.config, args.creds, raw);
-  if (!isOk(unwrapped)) return args.optional ? succeed('') : unwrapped;
-  const decoded = decodeJwtPayload(unwrapped.value);
+function claimOf(jwt: string, claim: string): Procedure<string> {
+  const decoded = decodeJwtPayload(jwt);
   if (!isOk(decoded)) return decoded;
-  return walkJsonPath(decoded.value, args.claim);
+  return walkJsonPath(decoded.value, claim);
 }
 
 /**
- * Decode the JWT in `creds[args.from]` and walk to `args.claim`.
+ * Decode the JWT at the bootstrap's source and walk to `args.claim`.
  * @param args - Bootstrap args bundle.
- * @returns Procedure with the leaf string.
+ * @returns Procedure with the leaf string; '' for an optional miss.
  */
 function bootstrapJwtClaim(args: IJwtClaimArgs): Procedure<string> {
-  const raw = args.creds[args.from];
-  if (typeof raw !== 'string' || raw.length === 0) return emptySourceOutcome(args);
-  const decoded = decodedWarmJwt(args, raw);
-  if (isOk(decoded) || !args.optional) return decoded;
+  const source = jwtSourceOf(args);
+  const jwt = source.value;
+  if (typeof jwt !== 'string' || jwt.length === 0) return emptySourceOutcome(args, source.name);
+  const claimed = claimOf(jwt, args.claim);
+  if (isOk(claimed) || !args.optional) return claimed;
   return succeed('');
 }
 
 /**
  * Build the bootstrapJwtClaim args bundle from a discriminated descriptor.
- * @param args - Bootstrap descriptor + creds bundle.
+ * @param args - Bootstrap descriptor + seed scope bundle.
  * @returns IJwtClaimArgs bundle.
  */
 function makeJwtClaimArgs(args: IMakeJwtClaimArgs): IJwtClaimArgs {
-  const { bootstrap, creds, config } = args;
+  const { bootstrap, scope } = args;
   return {
     from: bootstrap.from,
     claim: bootstrap.claim,
     optional: bootstrap.optional === true,
-    creds,
-    config,
+    scope,
   };
 }
 
 /**
  * Dispatch parameterised bootstrap kinds (everything except the random ones).
  * @param bootstrap - Discriminated bootstrap descriptor (non-random kind).
- * @param creds - Caller credentials.
- * @param config - Bank call config.
+ * @param scope - Credentials, config and the carry so far.
  * @returns Procedure with the bootstrap-produced value.
  */
 function evalParameterisedBootstrap(
   bootstrap: ParameterisedBootstrap,
-  creds: Creds,
-  config: IApiDirectCallConfig,
+  scope: ISeedScope,
 ): Procedure<string> {
+  const { creds } = scope;
   if (bootstrap.kind === 'sha256-prefix-16') return bootstrapSha256Prefix16(bootstrap.from, creds);
-  const args = makeJwtClaimArgs({ bootstrap, creds, config });
+  const args = makeJwtClaimArgs({ bootstrap, scope });
   return bootstrapJwtClaim(args);
 }
 
 /**
  * Dispatch a bootstrap kind to its generator.
  * @param bootstrap - Discriminated bootstrap descriptor.
- * @param creds - Caller credentials (consulted by parameterised kinds).
- * @param config - Bank call config.
+ * @param scope - Credentials, config and the carry so far.
  * @returns Procedure with the bootstrap-produced value.
  */
-function evalBootstrap(
-  bootstrap: SeedCarryBootstrapKind,
-  creds: Creds,
-  config: IApiDirectCallConfig,
-): Procedure<string> {
+function evalBootstrap(bootstrap: SeedCarryBootstrapKind, scope: ISeedScope): Procedure<string> {
   if (isRandomBootstrap(bootstrap)) return evalRandomBootstrap(bootstrap);
-  return evalParameterisedBootstrap(bootstrap, creds, config);
+  return evalParameterisedBootstrap(bootstrap, scope);
 }
 
 export default evalBootstrap;

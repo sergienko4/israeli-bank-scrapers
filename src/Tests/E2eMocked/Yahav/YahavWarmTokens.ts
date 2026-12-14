@@ -22,7 +22,7 @@ import { YAHAV_MOCK_CREDS } from './YahavMockData.js';
 export interface IStaleToken {
   readonly label: string;
   /** Builds the token from a real cold-run token. */
-  readonly build: (coldToken: string) => string;
+  readonly build: (coldToken: string) => string | Promise<string>;
 }
 
 const OWN_ACCOUNTS = [YAHAV_MOCK_CREDS.num, YAHAV_MOCK_CREDS.nationalID];
@@ -42,10 +42,10 @@ function yahavWarm(): ICarryBundleWarmStart {
  * @param coldToken - The token.
  * @returns Its bundle.
  */
-function openToken(coldToken: string): IWarmBundle {
+async function openToken(coldToken: string): Promise<IWarmBundle> {
   const warm = yahavWarm();
   const expected = { provider: warm.provider, accounts: OWN_ACCOUNTS, slots: warm.slots };
-  const bundle = decodeWarmBundle(coldToken, {
+  const bundle = await decodeWarmBundle(coldToken, {
     ...expected,
     tagKey: YAHAV_MOCK_CREDS.password,
     hasCookies: true,
@@ -69,15 +69,15 @@ interface ITokenChange {
  * @param change - What to change.
  * @returns The re-sealed token.
  */
-function resealed(coldToken: string, change: ITokenChange): string {
-  const bundle = openToken(coldToken);
+async function resealed(coldToken: string, change: ITokenChange): Promise<string> {
+  const bundle = await openToken(coldToken);
   const identity = {
     provider: yahavWarm().provider,
     accounts: OWN_ACCOUNTS,
     tagKey: YAHAV_MOCK_CREDS.password,
     ...change.owner,
   };
-  const token = encodeWarmBundle(identity, change.edit?.(bundle) ?? bundle);
+  const token = await encodeWarmBundle(identity, change.edit?.(bundle) ?? bundle);
   if (!isOk(token)) throw new ScraperError(token.errorMessage);
   return token.value;
 }
@@ -100,7 +100,8 @@ export const STALE_TOKENS: readonly IStaleToken[] = [
      * @param cold - The cold-run token.
      * @returns The re-bound token.
      */
-    build: (cold: string): string => resealed(cold, { owner: { provider: 'synthetic-other' } }),
+    build: (cold: string): Promise<string> =>
+      resealed(cold, { owner: { provider: 'synthetic-other' } }),
   },
   {
     label: 'a token of another account',
@@ -109,7 +110,7 @@ export const STALE_TOKENS: readonly IStaleToken[] = [
      * @param cold - The cold-run token.
      * @returns The re-bound token.
      */
-    build: (cold: string): string =>
+    build: (cold: string): Promise<string> =>
       resealed(cold, { owner: { accounts: ['SYN0099', '087654321'] } }),
   },
   {
@@ -119,7 +120,7 @@ export const STALE_TOKENS: readonly IStaleToken[] = [
      * @param cold - The cold-run token.
      * @returns The re-sealed token.
      */
-    build: (cold: string): string => resealed(cold, { edit: withoutMag }),
+    build: (cold: string): Promise<string> => resealed(cold, { edit: withoutMag }),
   },
   {
     label: 'a token of another version',

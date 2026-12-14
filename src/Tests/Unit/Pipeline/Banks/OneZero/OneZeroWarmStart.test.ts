@@ -202,14 +202,14 @@ async function prime(
  * @param persisted - Token the run published.
  * @returns True once the assertions pass.
  */
-function expectPersisted(persisted: string): true {
+async function expectPersisted(persisted: string): Promise<true> {
   const base = {
     provider: 'onezero',
     accounts: ['synthetic@example.test'],
     maxChars: 16384,
   };
-  const decoded = decodeRawCarry(persisted, { ...base, tagKey: SYNTHETIC_PASSWORD });
-  const wrong = decodeRawCarry(persisted, { ...base, tagKey: 'syn-wrong-password' });
+  const decoded = await decodeRawCarry(persisted, { ...base, tagKey: SYNTHETIC_PASSWORD });
+  const wrong = await decodeRawCarry(persisted, { ...base, tagKey: 'syn-wrong-password' });
   const expected = succeed(COLD_ID_TOKEN);
   expect(decoded).toEqual(expected);
   expect(wrong).toMatchObject({
@@ -224,7 +224,7 @@ describe('OneZero cold login — what it persists (issue #576)', () => {
     const { urls, persisted, isSuccess } = await prime('', COLD_RESPONSES);
     expect(isSuccess).toBe(true);
     expect(urls).toEqual(COLD_URL_SEQUENCE);
-    expectPersisted(persisted);
+    await expectPersisted(persisted);
   });
 });
 
@@ -259,6 +259,6 @@ describe('OneZero warm login — what actually goes on the wire (issue #576)', (
     const { urls, persisted, isSuccess } = await prime('legacy-opaque-otp-token', COLD_RESPONSES);
     expect(isSuccess).toBe(true);
     expect(urls).toEqual(COLD_URL_SEQUENCE);
-    expectPersisted(persisted);
+    await expectPersisted(persisted);
   });
 });

@@ -91,13 +91,16 @@ type JarIdentity = Parameters<typeof CODEC.encodeWarmJar>[0];
  * @param identity - Provider and account.
  * @returns A `v1.` token.
  */
-function encodeOk(identity: JarIdentity): string {
-  const token = CODEC.encodeWarmJar(identity, COOKIES);
+async function encodeOk(identity: JarIdentity): Promise<string> {
+  const token = await CODEC.encodeWarmJar(identity, COOKIES);
   assertOk(token);
   return token.value;
 }
 
-const GOOD = encodeOk(IDENTITY);
+const TAG_KEY = 'syn-password';
+const NONCE = '00112233445566778899aabbccddeeff';
+const GOOD = await encodeOk(IDENTITY);
+const KEYED = await encodeOk({ ...IDENTITY, tagKey: TAG_KEY });
 /** Jar event of the stored jar's import before any request. */
 const IMPORTED = `import${String(COOKIES.length)}@0`;
 /** Jar event of the clear once the warm resume's request has gone out. */
@@ -138,8 +141,19 @@ function wrapObject(envelope: object): string {
  * @param maxChars - Size limit.
  * @returns The decoded cookies, or the rejection.
  */
-function decode(token: string, maxChars = LIMIT): Procedure<readonly IStoredCookie[]> {
+function decode(token: string, maxChars = LIMIT): Promise<Procedure<readonly IStoredCookie[]>> {
   return CODEC.decodeWarmJar(token, { ...IDENTITY, maxChars });
+}
+
+/**
+ * Read a token's tag fields.
+ * @param token - A `v1.` token.
+ * @returns The parsed envelope's tag fields.
+ */
+function tagView(token: string): { readonly a: string; readonly n: string; readonly k?: number } {
+  const encoded = token.slice('v1.'.length);
+  const body = Buffer.from(encoded, 'base64url').toString('utf8');
+  return JSON.parse(body) as { a: string; n: string; k?: number };
 }
 
 /** A stored token and the reason it is refused. */
@@ -177,38 +191,50 @@ const REJECTED: readonly IRejectCase[] = [
     reason: 'schema',
   },
   {
+    label: 'a cost outside the allowlist',
+    token: wrapObject({ p: PROVIDER, a: legacyTag(ACCOUNT), n: NONCE, k: 30, c: COOKIES }),
+    maxChars: LIMIT,
+    reason: 'schema',
+  },
+  {
+    label: 'a nonce that is not text',
+    token: wrapObject({ p: PROVIDER, a: legacyTag(ACCOUNT), n: 7, c: COOKIES }),
+    maxChars: LIMIT,
+    reason: 'schema',
+  },
+  {
     label: 'another provider',
-    token: encodeOk({ provider: 'syn-other', account: ACCOUNT }),
+    token: await encodeOk({ provider: 'syn-other', account: ACCOUNT }),
     maxChars: LIMIT,
     reason: 'provider',
   },
   {
     label: 'another account',
-    token: encodeOk({ provider: PROVIDER, account: 'syn-other' }),
+    token: await encodeOk({ provider: PROVIDER, account: 'syn-other' }),
     maxChars: LIMIT,
     reason: 'account',
   },
 ];
 
 describe('cookie-jar warm envelope', () => {
-  it('round-trips the jar', (): void => {
-    const decoded = decode(GOOD);
+  it('round-trips the jar', async (): Promise<void> => {
+    const decoded = await decode(GOOD);
     const roundTrip = succeed(COOKIES);
     const isV1 = GOOD.startsWith('v1.');
     expect(decoded).toEqual(roundTrip);
     expect(isV1).toBe(true);
   });
 
-  it('accepts a token of exactly the limit', (): void => {
-    const decoded = decode(GOOD, GOOD.length);
+  it('accepts a token of exactly the limit', async (): Promise<void> => {
+    const decoded = await decode(GOOD, GOOD.length);
     assertOk(decoded);
   });
 
-  it('binds a hash of the account, never the account itself', (): void => {
+  it('binds a hash of the account, never the account itself', async (): Promise<void> => {
     const encoded = GOOD.slice('v1.'.length);
     const body = Buffer.from(encoded, 'base64url').toString('utf8');
     expect(body).not.toContain(ACCOUNT);
-    const decoded = CODEC.decodeWarmJar(GOOD, {
+    const decoded = await CODEC.decodeWarmJar(GOOD, {
       ...IDENTITY,
       account: ` ${ACCOUNT} `,
       maxChars: LIMIT,
@@ -216,17 +242,18 @@ describe('cookie-jar warm envelope', () => {
     assertOk(decoded);
   });
 
-  it.each(REJECTED)('refuses $label', (row): void => {
-    const decoded = decode(row.token, row.maxChars);
+  it.each(REJECTED)('refuses $label', async (row): Promise<void> => {
+    const decoded = await decode(row.token, row.maxChars);
     const reason = CODEC.WARM_JAR_REJECTIONS[row.reason];
     const refused = fail(ScraperErrorTypes.Generic, reason);
     expect(decoded).toEqual(refused);
   });
 
-  it.each(['', ' \t'])('binds no jar to the blank account %j', (account): void => {
+  it.each(['', ' \t'])('binds no jar to the blank account %j', async (account): Promise<void> => {
     const unbound = fail(ScraperErrorTypes.Generic, CODEC.WARM_JAR_REJECTIONS.unbound);
-    const encoded = CODEC.encodeWarmJar({ provider: PROVIDER, account }, COOKIES);
-    const decoded = CODEC.decodeWarmJar(GOOD, { provider: PROVIDER, account, maxChars: LIMIT });
+    const encoded = await CODEC.encodeWarmJar({ provider: PROVIDER, account }, COOKIES);
+    const expected = { provider: PROVIDER, account, maxChars: LIMIT };
+    const decoded = await CODEC.decodeWarmJar(GOOD, expected);
     expect(encoded).toEqual(unbound);
     expect(decoded).toEqual(unbound);
   });
@@ -310,74 +337,45 @@ function warnings(): string {
 }
 
 describe('cookie-jar keyed account tag', () => {
-  const tagKey = 'syn-password';
+  const keyed = { ...IDENTITY, tagKey: TAG_KEY, maxChars: LIMIT } as const;
+  const accountFailure = fail(ScraperErrorTypes.Generic, CODEC.WARM_JAR_REJECTIONS.account);
 
-  it('writes an HMAC tag when a key is supplied', (): void => {
-    const token = encodeOk({ ...IDENTITY, tagKey: tagKey });
-    const encoded = token.slice('v1.'.length);
-    const body = Buffer.from(encoded, 'base64url').toString('utf8');
-    const parsed = JSON.parse(body) as { a: string; n: string };
-    const tag = expectedTag(ACCOUNT, tagKey, parsed.n);
+  it('writes an HMAC tag at the stored 2^17 cost when a key is supplied', (): void => {
+    const parsed = tagView(KEYED);
+    const tag = expectedTag(ACCOUNT, TAG_KEY, parsed.n);
+    expect(parsed.k).toBe(17);
     expect(parsed.a).toBe(tag);
   });
 
-  it('uses a fresh nonce for every token', (): void => {
-    const first = encodeOk({ ...IDENTITY, tagKey });
-    const second = encodeOk({ ...IDENTITY, tagKey });
-    const firstEncoded = first.slice('v1.'.length);
-    const firstBytes = Buffer.from(firstEncoded, 'base64url');
-    const firstBody = firstBytes.toString('utf8');
-    const secondEncoded = second.slice('v1.'.length);
-    const secondBytes = Buffer.from(secondEncoded, 'base64url');
-    const secondBody = secondBytes.toString('utf8');
-    const firstParsed = JSON.parse(firstBody) as { a: string; n: string };
-    const secondParsed = JSON.parse(secondBody) as { a: string; n: string };
+  it('uses a fresh nonce for every token', async (): Promise<void> => {
+    const second = await encodeOk({ ...IDENTITY, tagKey: TAG_KEY });
+    const firstParsed = tagView(KEYED);
+    const secondParsed = tagView(second);
     expect(firstParsed.n).not.toBe(secondParsed.n);
     expect(firstParsed.a).not.toBe(secondParsed.a);
   });
 
-  it('opens a keyed token only with the same key', (): void => {
-    const token = encodeOk({ ...IDENTITY, tagKey: tagKey });
-    const opened = CODEC.decodeWarmJar(token, { ...IDENTITY, tagKey: tagKey, maxChars: LIMIT });
-    const refused = CODEC.decodeWarmJar(token, {
-      ...IDENTITY,
-      tagKey: 'syn-other',
-      maxChars: LIMIT,
-    });
-    const accountFailure = fail(ScraperErrorTypes.Generic, CODEC.WARM_JAR_REJECTIONS.account);
+  it('opens a keyed token only with the same key', async (): Promise<void> => {
+    const opened = await CODEC.decodeWarmJar(KEYED, keyed);
+    const refused = await CODEC.decodeWarmJar(KEYED, { ...keyed, tagKey: 'syn-other' });
     assertOk(opened);
     expect(refused).toEqual(accountFailure);
   });
 
-  it('treats an empty nonce as a legacy tag', (): void => {
-    const token = wrapObject({
-      p: PROVIDER,
-      a: legacyTag(ACCOUNT),
-      n: '',
-      c: COOKIES,
-    });
-    const opened = CODEC.decodeWarmJar(token, {
-      ...IDENTITY,
-      tagKey,
-      maxChars: LIMIT,
-    });
+  it('treats an empty nonce as a legacy tag', async (): Promise<void> => {
+    const token = wrapObject({ p: PROVIDER, a: legacyTag(ACCOUNT), n: '', c: COOKIES });
+    const opened = await CODEC.decodeWarmJar(token, keyed);
     assertOk(opened);
   });
 
-  it('rejects a nonce-bearing envelope with an unkeyed tag', (): void => {
-    const token = wrapObject({
-      p: PROVIDER,
-      a: legacyTag(ACCOUNT),
-      n: '00112233445566778899aabbccddeeff',
-      c: COOKIES,
-    });
-    const decoded = CODEC.decodeWarmJar(token, { ...IDENTITY, tagKey, maxChars: LIMIT });
-    const accountFailure = fail(ScraperErrorTypes.Generic, CODEC.WARM_JAR_REJECTIONS.account);
+  it('rejects a nonce-bearing envelope with an unkeyed tag', async (): Promise<void> => {
+    const token = wrapObject({ p: PROVIDER, a: legacyTag(ACCOUNT), n: NONCE, c: COOKIES });
+    const decoded = await CODEC.decodeWarmJar(token, keyed);
     expect(decoded).toEqual(accountFailure);
   });
 
-  it('still opens a legacy unkeyed token when a key is supplied', (): void => {
-    const opened = CODEC.decodeWarmJar(GOOD, { ...IDENTITY, tagKey: tagKey, maxChars: LIMIT });
+  it('still opens a legacy unkeyed token when a key is supplied', async (): Promise<void> => {
+    const opened = await CODEC.decodeWarmJar(GOOD, keyed);
     assertOk(opened);
   });
 });
@@ -390,7 +388,7 @@ describe('cookie-jar warm start through the strategy', () => {
     assertOk(proc);
     const wasWarm = run.strategy.lastPrimeWasWarm();
     const published = run.strategy.getLatestLongTermToken();
-    const publishedJar = CODEC.decodeWarmJar(published, { ...IDENTITY, maxChars: LIMIT });
+    const publishedJar = await CODEC.decodeWarmJar(published, { ...IDENTITY, maxChars: LIMIT });
     assertOk(publishedJar);
     expect(run.captures).toHaveLength(WARM_STEPS);
     expect(run.jar.events).toEqual([IMPORTED]);
@@ -400,7 +398,7 @@ describe('cookie-jar warm start through the strategy', () => {
 
   it('sends an imported cookie on the resumed request through the native transport', async () => {
     const cookie = { ...COOKIES[0], domain: 'example.test' };
-    const stored = CODEC.encodeWarmJar(IDENTITY, [cookie]);
+    const stored = await CODEC.encodeWarmJar(IDENTITY, [cookie]);
     assertOk(stored);
     const fake = fakeFetch((): Response => Response.json({ access_token: makeJwt(36000) }));
     const originalFetch = globalThis.fetch;
@@ -486,7 +484,7 @@ describe('cookie-jar warm start through the strategy', () => {
   });
 
   it('publishes an exported jar of exactly maxTokenChars', async (): Promise<void> => {
-    const reference = CODEC.encodeWarmJar(IDENTITY, COOKIES);
+    const reference = await CODEC.encodeWarmJar(IDENTITY, COOKIES);
     assertOk(reference);
     const run = makeRun({ responses: [STEP_OK, STEP_OK], maxTokenChars: reference.value.length });
     const creds = credsWith('');
@@ -494,14 +492,14 @@ describe('cookie-jar warm start through the strategy', () => {
     assertOk(proc);
     const published = run.strategy.getLatestLongTermToken();
     expect(published).toHaveLength(reference.value.length);
-    const decoded = CODEC.decodeWarmJar(published, { ...IDENTITY, maxChars: LIMIT });
+    const decoded = await CODEC.decodeWarmJar(published, { ...IDENTITY, maxChars: LIMIT });
     assertOk(decoded);
     expect(decoded.value).toEqual(COOKIES);
     expect(LOG.warn).not.toHaveBeenCalled();
   });
 
   it('publishes no token when the export is one char over', async (): Promise<void> => {
-    const reference = CODEC.encodeWarmJar(IDENTITY, COOKIES);
+    const reference = await CODEC.encodeWarmJar(IDENTITY, COOKIES);
     assertOk(reference);
     const run = makeRun({
       responses: [STEP_OK, STEP_OK],
@@ -521,7 +519,7 @@ describe('cookie-jar warm start through the strategy', () => {
     { label: 'oversized', exported: GROWN_COOKIES, account: ACCOUNT },
     { label: 'unbound', exported: COOKIES, account: '' },
   ])('clears the previous token after an $label export', async ({ exported, account }) => {
-    const reference = CODEC.encodeWarmJar(IDENTITY, COOKIES);
+    const reference = await CODEC.encodeWarmJar(IDENTITY, COOKIES);
     assertOk(reference);
     const run = makeRun({
       responses: [STEP_OK, STEP_OK, STEP_OK],
@@ -535,7 +533,7 @@ describe('cookie-jar warm start through the strategy', () => {
     const initial = await run.strategy.primeInitial(bus, CTX, initialCreds);
     assertOk(initial);
     const previous = run.strategy.getLatestLongTermToken();
-    const previousJar = CODEC.decodeWarmJar(previous, { ...IDENTITY, maxChars: LIMIT });
+    const previousJar = await CODEC.decodeWarmJar(previous, { ...IDENTITY, maxChars: LIMIT });
     assertOk(previousJar);
     expect(previousJar.value).toEqual(COOKIES);
     const freshCreds = credsWith('', account);

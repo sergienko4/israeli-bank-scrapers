@@ -106,7 +106,10 @@ describe('raw carry warm start through the strategy', () => {
   it('seeds the raw value from a matching v1 envelope', async () => {
     const captures: IApiPostCapture[] = [];
     const bus = makeStubMediator({ responses: [], captures });
-    const encoded = encodeRawCarry({ provider: PROVIDER, accounts: [USER], tagKey: PASSWORD }, RAW);
+    const encoded = await encodeRawCarry(
+      { provider: PROVIDER, accounts: [USER], tagKey: PASSWORD },
+      RAW,
+    );
     assertOk(encoded);
     const strategy = makeStrategy();
     const creds = credsWith(encoded.value);
@@ -131,7 +134,7 @@ describe('raw carry warm start through the strategy', () => {
     const captures: IApiPostCapture[] = [];
     const responses = [succeed({ hash: MINTED })];
     const bus = makeStubMediator({ responses, captures });
-    const foreign = encodeRawCarry({ provider: 'isracard', accounts: [USER] }, FOREIGN);
+    const foreign = await encodeRawCarry({ provider: 'isracard', accounts: [USER] }, FOREIGN);
     assertOk(foreign);
     const strategy = makeStrategy();
     const creds = credsWith(foreign.value);
@@ -169,7 +172,7 @@ describe('raw carry warm start through the strategy', () => {
 
   it('runs the cold flow when the inner JWT is stale', async () => {
     const stale = makeJwtExpiringIn(-10);
-    const encoded = encodeRawCarry(
+    const encoded = await encodeRawCarry(
       { provider: PROVIDER, accounts: [USER], tagKey: PASSWORD },
       stale,
     );
@@ -199,7 +202,7 @@ describe('raw carry warm start through the strategy', () => {
   });
 
   it('refuses an unwrapped value with a control character', async () => {
-    const encoded = encodeRawCarry(
+    const encoded = await encodeRawCarry(
       { provider: PROVIDER, accounts: [USER], tagKey: PASSWORD },
       'safe\r\nX-Injected: 1',
     );
@@ -215,7 +218,10 @@ describe('raw carry warm start through the strategy', () => {
 
   it('publishes a legacy raw value when the envelope would not fit', async () => {
     const raw = makeJwtExpiringInWithClaims(3600, { pad: 'x'.repeat(9_300) });
-    const encoded = encodeRawCarry({ provider: PROVIDER, accounts: [USER], tagKey: PASSWORD }, raw);
+    const encoded = await encodeRawCarry(
+      { provider: PROVIDER, accounts: [USER], tagKey: PASSWORD },
+      raw,
+    );
     assertOk(encoded);
     expect(raw.length).toBeLessThan(16384);
     expect(encoded.value.length).toBeGreaterThan(16384);
@@ -229,7 +235,10 @@ describe('raw carry warm start through the strategy', () => {
   });
 
   it('clears a previous bound token when the replacement does not fit', async () => {
-    const stored = encodeRawCarry({ provider: PROVIDER, accounts: [USER], tagKey: PASSWORD }, RAW);
+    const stored = await encodeRawCarry(
+      { provider: PROVIDER, accounts: [USER], tagKey: PASSWORD },
+      RAW,
+    );
     assertOk(stored);
     const strategy = makeStrategy();
     const warmBus = makeStubMediator({ responses: [], captures: [] });
@@ -256,7 +265,7 @@ describe('raw carry warm start through the strategy', () => {
     const proc = await strategy.primeInitial(bus, CTX, { username: USER, password: PASSWORD });
     assertOk(proc);
     const exported = strategy.getLatestLongTermToken();
-    const decoded = decodeRawCarry(exported, {
+    const decoded = await decodeRawCarry(exported, {
       provider: PROVIDER,
       accounts: [USER],
       tagKey: PASSWORD,
