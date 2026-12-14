@@ -43,7 +43,8 @@
  *
  * Neither a git setting nor a bad list can make it scan for less: `git diff`
  * runs with each output setting a user can change pinned, and a list line it
- * cannot read, or a list with no digest, stops it with exit 2.
+ * cannot read, a list with no digest, or one without exactly one key-check
+ * line stops it with exit 2.
  */
 const { execFileSync } = require('node:child_process');
 const { createHash, createHmac } = require('node:crypto');
@@ -71,20 +72,27 @@ function listedDigest(key, value) {
 /** The digest the key-check line carries for a key. */
 const keyCheckDigest = (key) => listedDigest(key, KEY_CHECK_PHRASE);
 
+/** What a key-check line carries after its prefix. */
+const keyCheckOf = (line) => line.slice(KEY_CHECK_PREFIX.length).trim();
+
+/** The line that proves the key: the prefix, then a digest. */
+const isKeyCheck = (line) => line.startsWith(KEY_CHECK_PREFIX) && DIGEST.test(keyCheckOf(line));
+
 /** A list line once its comment is cut: blank, the key-check line, or a digest. */
-const isListLine = (line) => line === '' || line.startsWith(KEY_CHECK_PREFIX) || DIGEST.test(line);
+const isListLine = (line) => line === '' || isKeyCheck(line) || DIGEST.test(line);
 
 /**
  * The list's key-check digest and entries, comments and labels dropped. Null
- * when any other line is left, or no line is a digest: a list the scan cannot
- * read in full would quietly scan for less.
+ * when any other line is left, no line is a digest, or there is not exactly
+ * one key-check line: a list the scan cannot read in full would quietly scan
+ * for less.
  */
 function parseDenylist(raw) {
   const lines = raw.split('\n').map((line) => line.split('#')[0].trim());
   const digests = lines.filter((line) => DIGEST.test(line));
-  if (digests.length === 0 || !lines.every(isListLine)) return null;
-  const check = lines.find((line) => line.startsWith(KEY_CHECK_PREFIX)) ?? KEY_CHECK_PREFIX;
-  return { keyCheck: check.slice(KEY_CHECK_PREFIX.length).trim(), digests: new Set(digests) };
+  const checks = lines.filter(isKeyCheck);
+  if (digests.length === 0 || checks.length !== 1 || !lines.every(isListLine)) return null;
+  return { keyCheck: keyCheckOf(checks[0]), digests: new Set(digests) };
 }
 
 /** The key from PII_DENYLIST_KEY, else from the key file, else ''. */
@@ -240,7 +248,7 @@ function main() {
   if (diffArgs(baseSha) === null) refuse('BASE_SHA is not a commit id.');
   const list = parseDenylist(fs.readFileSync(DENYLIST_FILE, 'utf8'));
   if (list === null) {
-    refuse(`${DENYLIST_NAME} has no digest, or a line that is neither a digest nor its key-check.`);
+    refuse(`${DENYLIST_NAME} needs a digest, a single key-check line, and only comments besides.`);
   }
   const key = loadKey(process.env);
   BEFORE_SCAN[keyVerdict(key, list.keyCheck, process.env.PII_DENYLIST_KEY_REQUIRED === 'true')]();

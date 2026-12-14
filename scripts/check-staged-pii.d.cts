@@ -51,8 +51,9 @@ export function keyCheckDigest(key: string): string;
  *
  * @param raw - The file's text.
  * @returns The parsed list, comments, labels and blank lines dropped; `null`
- *   when any other line is neither the key-check line nor a lower-case hex
- *   digest, or when no line is a digest.
+ *   when any other line is neither a key-check line nor a lower-case hex
+ *   digest, when no line is a digest, or when there is not exactly one
+ *   key-check line, its value a digest.
  */
 export function parseDenylist(raw: string): Denylist | null;
 

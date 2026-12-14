@@ -99,7 +99,7 @@ The summary at the end names every failing gate. Detail logs are written to
 - `pii-staged` fails when any staged file re-adds a known scrubbed value. The list, `scripts/pii-denylist.hmac-sha256`, holds keyed HMAC-SHA256 digests, so nobody can test guesses against it without the key.
 - It checks the name of every added, copied or renamed file too: each run of 4 or more digits in the path, such as a card suffix in a fixture's name. A path in its report shows every listed run as `*`s.
 - It reads `git diff`, as `plan-refs` does, with each output setting a user can change pinned, so no local colour, external diff, textconv driver, prefix or path quoting can hide an added line or misname its file.
-- A list line it cannot read, or a list with no digest, fails the gate rather than shrinking the list.
+- A list line it cannot read, a list with no digest, or one without exactly one `key-check:` line fails the gate rather than shrinking the list.
 - The key comes from `PII_DENYLIST_KEY` or `~/.config/israeli-bank-scrapers/pii-denylist.key`. With neither, the hook prints a ⚠️ line and skips the gate rather than reporting a pass. A key that does not match the list's `key-check:` line fails the gate.
 - In CI the `PII denylist scan` job runs the same script over the pull request's additions, with the key from the `pii-denylist` environment. A missing key fails it on a pull request from this repository; a Dependabot pull request gets no secret, so there it warns and skips.
 
