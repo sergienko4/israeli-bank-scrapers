@@ -9,8 +9,14 @@
  */
 import { currentRunScope, type IRunScope } from './RunScope.js';
 
-/** One value of type `TValue` per run; a slot never holds `false`. */
-interface IRunSlot<TValue> {
+/**
+ * What a slot can hold: no `false`, `null` or `undefined`, which `read` could
+ * not tell apart from a run that kept nothing.
+ */
+type RunSlotValue = string | number | object;
+
+/** One value of type `TValue` per run. */
+interface IRunSlot<TValue extends RunSlotValue> {
   /** The current run's value; false outside a run or before the run wrote one. */
   readonly read: () => TValue | false;
   /** Keep a value for the current run; false (nothing kept) outside a run. */
@@ -54,7 +60,7 @@ function writeSlot<TValue>(values: WeakMap<IRunScope, TValue>, value: TValue): b
  * Create a slot holding one value per run.
  * @returns A slot whose values are scoped to the run that wrote them.
  */
-function createRunSlot<TValue>(): IRunSlot<TValue> {
+function createRunSlot<TValue extends RunSlotValue>(): IRunSlot<TValue> {
   const values = createScopeStore<TValue>();
   return {
     /**
