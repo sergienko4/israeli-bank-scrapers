@@ -58,9 +58,12 @@ edit sets `ci_scripts` to run that suite.
 Build it without sending `.env` or private captures in the context:
 `tar -cf - .nvmrc package.json package-lock.json docker/Dockerfile.ci-mirror | docker build -f docker/Dockerfile.ci-mirror -t isbs-ci:latest -`.
 Run one bank with `bash docker/run-banks.sh Beinleumi`. Its exit code and
-summary use the container exit status, not historical pipeline log markers;
-`bash docker/test-run-banks.sh` checks both outcomes offline using a Docker
-stub and the same Bash 4+ required by the runner.
+summary use the container exit status, not historical pipeline log markers.
+Its trace logs under `docker/logs/` are private to the caller: the runner
+works under `umask 077` and closes that directory to mode 700, since `.env`
+may switch PII redaction off for real-bank runs.
+`bash docker/test-run-banks.sh` checks both outcomes and the private logs
+offline using a Docker stub and the same Bash 4+ required by the runner.
 When `.env` opts in with `FORENSIC_TRACE=true`, per-run diagnostics survive
 container removal under `docker/logs/<Bank>.runs/` in a private host directory.
 

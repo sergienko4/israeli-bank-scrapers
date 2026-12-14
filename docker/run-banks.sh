@@ -15,6 +15,9 @@
 #     TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID.
 
 set -euo pipefail
+# Real-bank runs log at trace level, and `.env` may switch PII redaction
+# off for them, so everything this wrapper writes stays private.
+umask 077
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${ISBS_CI_IMAGE:-isbs-ci:latest}"
@@ -74,6 +77,9 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 
 mkdir -p "$LOG_DIR"
+# The umask covers only what this run creates; a `docker/logs` left by an
+# older run keeps its mode, so close it here.
+chmod 700 "$LOG_DIR"
 
 # Default-on banks for the local pre-commit gate. NON-OTP only so
 # the hook doesn't prompt for a Telegram reply on every commit.
