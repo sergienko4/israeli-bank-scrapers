@@ -2,7 +2,7 @@
  * A run opens a stored warm bundle once: an equal second open in the same
  * run reuses the first decode, a bundle or a refusal, and each open receives
  * its own copy of a bundle. Another run, another request, a decode that threw,
- * or no run at all decodes again.
+ * or no run at all decodes again; opens waiting on a throw share one retry.
  */
 
 import { jest } from '@jest/globals';
@@ -191,6 +191,20 @@ describe('createWarmBundleMemo', () => {
       return openDefault(open);
     });
     assertOk(second);
+    expect(decode).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets opens waiting on a decode that threw share one retry', async () => {
+    const decode = okDecoder();
+    decode.mockRejectedValueOnce(new Error('scrypt could not allocate'));
+    const open = createWarmBundleMemo(decode);
+    const opens = runWithBankContext('hapoalim', () =>
+      Promise.allSettled([openDefault(open), openDefault(open), openDefault(open)]),
+    );
+    const [thrown, retried, joined] = await opens;
+    expect(thrown.status).toBe('rejected');
+    expect(retried.status).toBe('fulfilled');
+    expect(joined).toEqual(retried);
     expect(decode).toHaveBeenCalledTimes(2);
   });
 

@@ -8,10 +8,11 @@
  * pending decode. An open of the same token under an equal expectation joins
  * it and gets what it gave, a bundle or a refusal, since decoding is
  * deterministic; any other open decodes afresh and replaces it. A decode that
- * threw (scrypt could not get its memory, say) is never reused: the next open
- * decodes afresh. Outside a run nothing is kept, so every open decodes. Every
- * open, the first included, receives its own copy of a bundle, as a fresh
- * decode gives.
+ * threw (scrypt could not get its memory, say) rejects its own open and is
+ * never reused: the first open that waited on it, or comes later, decodes
+ * afresh, and the other waiters join that retry rather than starting their
+ * own. Outside a run nothing is kept, so every open decodes. Every open, the
+ * first included, receives its own copy of a bundle, as a fresh decode gives.
  */
 
 import { isDeepStrictEqual } from 'node:util';
@@ -110,7 +111,9 @@ async function freshOpen(memo: IMemo, request: IOpenRequest): BundleOutcome {
 /**
  * Open a stored bundle, reusing the run's kept decode of an equal request.
  * With no serving entry it decodes without yielding first, so a concurrent
- * equal open finds the pending decode.
+ * equal open finds the pending decode. When the kept decode threw, the first
+ * waiter to wake decodes afresh; a waiter that wakes to a replaced entry opens
+ * again, so it joins that retry.
  * @param memo - Decoder and run slot.
  * @param request - Token and expectation.
  * @returns The caller's own copy of the bundle, or the refusal.
@@ -120,8 +123,9 @@ async function openOnce(memo: IMemo, request: IOpenRequest): BundleOutcome {
   const entry = servingEntry(kept, request);
   if (entry === false) return freshOpen(memo, request);
   const reused = await settledOutcome(entry);
-  if (reused === false) return freshOpen(memo, request);
-  return ownCopy(reused);
+  if (reused !== false) return ownCopy(reused);
+  if (memo.slot.read() !== entry) return openOnce(memo, request);
+  return freshOpen(memo, request);
 }
 
 /**
