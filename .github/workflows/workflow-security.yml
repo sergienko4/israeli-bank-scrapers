@@ -12,6 +12,8 @@ on:
     paths:
       - '.github/workflows/**'
       - '.github/actions/**'
+      # The auditor's own lock: a version bump must run the scan it changes.
+      - '.github/zizmor/**'
   workflow_dispatch:
 
 permissions: {}
@@ -35,12 +37,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
       - name: Install zizmor
-        # Version-pinned so the gate's strictness cannot change under us
-        # between runs. >= v1.20.0 matters: from that release `unpinned-uses`
-        # requires hash-pinning on *every* action by default, and v1.30.0
-        # adds the `self-repository` audit that validates our `$/` syntax.
-        run: pipx install zizmor==1.30.0
+        # Installed from a hash-pinned lock that Dependabot bumps, so the
+        # gate's strictness cannot change under us between runs and a
+        # tampered wheel fails the install. >= v1.20.0 matters: from that
+        # release `unpinned-uses` requires hash-pinning on *every* action by
+        # default, and v1.30.0 adds the `self-repository` audit that
+        # validates our `$/` syntax.
+        run: 'pip install --require-hashes --only-binary=:all: -r .github/zizmor/requirements.txt'
 
       - name: Run zizmor on every workflow and action file
         run: |

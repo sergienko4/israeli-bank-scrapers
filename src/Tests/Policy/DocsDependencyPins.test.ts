@@ -2,9 +2,9 @@
  * Docs dependency pin gate.
  *
  * <p>The scheduled OpenSSF Scorecard scan raises `PinnedDependenciesID` for
- * every `pip install` that is not hash-pinned. The docs job is the only
- * Python consumer in the repository, and it installs
- * `requirements-docs.txt` in two workflows. Hash-pinning the lock and
+ * every `pip install` that is not hash-pinned. The docs job installs
+ * `requirements-docs.txt` in two workflows; the zizmor lock is pinned by
+ * `WorkflowSecurityGate.test.ts`. Hash-pinning the lock and
  * installing it with `--require-hashes --only-binary=:all:` closes the gap:
  * hashes bind the selected archives, and binary-only stops a compromised index
  * from substituting a source build with unhashed build tooling.

@@ -71,14 +71,15 @@ for the terms and commercial licensing details.
 
 ## Why zizmor decides
 
-|                  | zizmor                                                                       | Scorecard                        |
-| ---------------- | ---------------------------------------------------------------------------- | -------------------------------- |
-| Scope            | purpose-built GitHub Actions auditor                                         | whole-project supply-chain score |
-| Runs             | PRs touching `.github/workflows/**` or `.github/actions/**`, and every merge | weekly cron + on demand          |
-| Blocking         | **yes** — `workflow-security.yml` fails on findings                          | no, SARIF only                   |
-| Understands `$/` | yes                                                                          | **no**                           |
+|                  | zizmor                                                                | Scorecard                        |
+| ---------------- | --------------------------------------------------------------------- | -------------------------------- |
+| Scope            | purpose-built GitHub Actions auditor                                  | whole-project supply-chain score |
+| Runs             | PRs touching `.github/{workflows,actions,zizmor}/**`, and every merge | weekly cron + on demand          |
+| Blocking         | **yes** — `workflow-security.yml` fails on findings                   | no, SARIF only                   |
+| Understands `$/` | yes                                                                   | **no**                           |
 
-`workflow-security.yml` pins `zizmor==1.30.0` and now fails the job on findings.
+`workflow-security.yml` installs zizmor from a hash-pinned lock and fails the
+job on findings.
 That takes **two** invocations, which is worth understanding before editing the
 workflow:
 
@@ -100,10 +101,16 @@ The version pin is deliberate too:
 - **`1.30.0`** — adds the `self-repository` audit, which is what validates our
   `$/` usage.
 
-Nothing watches that pin automatically: Dependabot has no ecosystem for
-`pipx install X==Y` inside a `run:` block. If it starts drifting badly, move to
-the SHA-pinned `zizmorcore/zizmor-action` or a `requirements.txt`, either of
-which Dependabot does track.
+The pin lives in `.github/zizmor/requirements.txt`, compiled with hashes from
+`requirements.in` and installed with
+`pip install --require-hashes --only-binary=:all:`, so a substituted archive
+fails the install instead of running. Dependabot's `pip` entry for
+`/.github/zizmor` proposes the bumps. The workflow's `pull_request` paths
+include `.github/zizmor/**`, so a bump runs the scan on the new version before
+it can merge, instead of first failing on main; it also sets `ci_scripts`, so
+the suite below runs too. To bump by hand, edit `requirements.in` and run
+`pip-compile --generate-hashes --output-file=requirements.txt requirements.in`
+inside `.github/zizmor/`.
 
 The `WSG-*` cases in `WorkflowSecurityGate.test.ts` pin all of this, because
 every part can be removed by a well-meaning edit without anything else going
@@ -254,7 +261,9 @@ carries a hash. The docs lock is generated from `requirements-docs.in` and
 installed with `pip install --require-hashes` in both `docs.yml` and `pr.yml`;
 `DocsDependencyPins.test.ts` fails if a requirement loses its hash or either
 workflow drops the flag. Regenerate the lock with `pip-compile --generate-hashes`;
-the docs build is its integration check.
+the docs build is its integration check. The zizmor lock under
+`.github/zizmor/` is installed the same way; see
+[Why zizmor decides](#why-zizmor-decides).
 
 ## Standing finding 1: 28 Scorecard `PinnedDependenciesID` alerts — filtered from the SARIF
 

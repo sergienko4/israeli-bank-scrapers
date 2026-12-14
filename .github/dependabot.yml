@@ -166,3 +166,16 @@ updates:
       - dependency-name: 'mkdocs'
         update-types:
           - 'version-update:semver-major'
+
+  # The zizmor auditor `workflow-security.yml` installs, hash-pinned in its
+  # own lock under .github/zizmor/. Its PR trigger watches that directory, so
+  # a bump runs the scan on the new version before it can merge.
+  - package-ecosystem: pip
+    directory: /.github/zizmor
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    labels:
+      - ci
+      - dependencies

@@ -27,8 +27,11 @@
  *       `set +e` or `continue-on-error`;</li>
  *   <li>the SARIF upload still runs when the scan fails, or making it
  *       blocking would cost us the code-scanning history;</li>
- *   <li>zizmor is version-pinned, or the gate's strictness changes
- *       under us without a commit;</li>
+ *   <li>zizmor installs only from its hash-pinned lock, or the gate's
+ *       strictness, or the binary itself, changes under us without a
+ *       commit;</li>
+ *   <li>Dependabot watches that lock, and a bump runs both this scan and
+ *       this suite before it can merge;</li>
  *   <li>the pin is at least the release whose default policy requires
  *       hash-pinning on every action;</li>
  *   <li>the scan still covers composite actions, a blind spot that once
@@ -42,10 +45,18 @@ import { fileURLToPath } from 'node:url';
 
 import { parse } from 'yaml';
 
+import { hasUpdate } from '../Helpers/DependabotConfig.js';
+import { directLockPins, pinsOf } from '../Helpers/PipLock.js';
+
 const THIS_FILE_PATH = fileURLToPath(import.meta.url);
 const THIS_DIR = dirname(THIS_FILE_PATH);
 const REPO_ROOT = join(THIS_DIR, '../../../');
 const SECURITY_YAML = join(REPO_ROOT, '.github/workflows/workflow-security.yml');
+/** Repo-relative home of the auditor's lock, as Dependabot and `paths:` name it. */
+const ZIZMOR_LOCK_DIR = '.github/zizmor';
+const ZIZMOR_INPUT = join(REPO_ROOT, ZIZMOR_LOCK_DIR, 'requirements.in');
+const ZIZMOR_LOCK = join(REPO_ROOT, ZIZMOR_LOCK_DIR, 'requirements.txt');
+const DETECT_CHANGES = join(REPO_ROOT, '.github/scripts/ci/detect-changes.sh');
 /** Repo-relative path of the Scorecard workflow, as code scanning sees it. */
 const SCORECARD_WORKFLOW = '.github/workflows/scorecard.yml';
 const SCORECARD_YAML = join(REPO_ROOT, SCORECARD_WORKFLOW);
@@ -103,6 +114,7 @@ interface IWorkflowJob {
 }
 
 interface IWorkflowDoc {
+  readonly on?: { readonly pull_request?: { readonly paths?: readonly string[] } };
   readonly jobs?: Readonly<Record<string, IWorkflowJob>>;
 }
 
@@ -182,16 +194,45 @@ function scanRun(): string {
 /**
  * The command the auditor is installed with.
  *
- * @returns The install step's shell commands, or an empty string when none
- *   installs zizmor.
+ * @returns The install step's shell commands, or an empty string when no
+ *   step runs `pip install`.
  */
 function installRun(): string {
   const steps = auditSteps();
   const step = steps.find(item => {
     const code = codeOf(item);
-    return code.includes('pipx install');
+    return code.includes('pip install');
   });
   return codeOf(step ?? {});
+}
+
+/** What makes the install reproducible and tamper-evident. */
+const LOCKED_INSTALL_FLAGS = [
+  { label: 'from its lock', fragment: `-r ${ZIZMOR_LOCK_DIR}/requirements.txt` },
+  { label: 'refusing any archive whose hash is not locked', fragment: '--require-hashes' },
+  { label: 'refusing source builds', fragment: '--only-binary=:all:' },
+] as const;
+
+/**
+ * The zizmor version the lock installs.
+ *
+ * @returns The locked version, or an empty string when the lock omits zizmor.
+ */
+function lockedVersion(): string {
+  const raw = readFileSync(ZIZMOR_LOCK, 'utf8');
+  const pins = pinsOf(raw);
+  return pins.get('zizmor') ?? '';
+}
+
+/**
+ * The detector line that sets the `ci_scripts` flag.
+ *
+ * @returns The `has` line, or an empty string when it no longer exists.
+ */
+function ciScriptsDetector(): string {
+  const raw = readFileSync(DETECT_CHANGES, 'utf8');
+  const lines = raw.split(/\r?\n/);
+  return lines.find(line => line.includes('then ci_scripts=true')) ?? '';
 }
 
 /**
@@ -281,7 +322,11 @@ const GATE_DETECTION_CASES = [
     run: 'zizmor --format plain .github/workflows',
     isGate: true,
   },
-  { label: 'the installer', run: 'pipx install zizmor==1.30.0', isGate: false },
+  {
+    label: 'the installer',
+    run: 'pip install --require-hashes -r .github/zizmor/requirements.txt',
+    isGate: false,
+  },
   { label: 'the SARIF invocation', run: 'zizmor --format sarif . > zizmor.sarif', isGate: false },
   {
     label: 'a step that only mentions zizmor in prose',
@@ -294,8 +339,8 @@ const GATE_DETECTION_CASES = [
     isGate: true,
   },
   {
-    label: 'a gate whose comment quotes pipx install',
-    run: '# installed above with pipx install zizmor==1.30.0\nzizmor --format plain .github/workflows',
+    label: 'a gate whose comment quotes the installer',
+    run: '# installed above with pip install -r requirements.txt\nzizmor --format plain .github/workflows',
     isGate: true,
   },
   {
@@ -466,14 +511,14 @@ describe('workflow-security zizmor gate', () => {
     expect(actual).toBe(expected);
   });
 
-  it('[WSG-6] the auditor is version-pinned', () => {
+  it.each(LOCKED_INSTALL_FLAGS)('[WSG-6] the auditor installs $label', ({ fragment }) => {
     const run = installRun();
-    expect(run).toContain('zizmor==');
+    expect(run).toContain(fragment);
   });
 
-  it('[WSG-7] the pin is parseable and at or above the minimum', () => {
-    const run = installRun();
-    const match = /zizmor==(\d+)\.(\d+)\./.exec(run);
+  it('[WSG-7] the locked version is parseable and at or above the minimum', () => {
+    const version = lockedVersion();
+    const match = /^(\d+)\.(\d+)\./.exec(version);
     expect(match).not.toBeNull();
     const major = Number(match?.[1]);
     const minor = Number(match?.[2]);
@@ -495,6 +540,42 @@ describe('workflow-security zizmor gate', () => {
   ])('[WSG-8] $major.$minor is accepted: $isAccepted', ({ major, minor, isAccepted }) => {
     const isActual = isAtLeastMinimum(major, minor);
     expect(isActual).toBe(isAccepted);
+  });
+
+  /**
+   * pip installs the lock and never reads `requirements.in`. An input edited
+   * without recompiling would read as a bump while the old version ran on.
+   */
+  it('[WSG-14] the lock pins exactly what requirements.in asks for', () => {
+    const inputRaw = readFileSync(ZIZMOR_INPUT, 'utf8');
+    const lockRaw = readFileSync(ZIZMOR_LOCK, 'utf8');
+    const inputPins = pinsOf(inputRaw);
+    const directPins = directLockPins(lockRaw, 'requirements.in');
+    expect(directPins).toEqual(inputPins);
+  });
+
+  /**
+   * The pin used to be a literal in the workflow that nothing watched, so it
+   * moved only when someone remembered to move it.
+   */
+  it('[WSG-15] Dependabot proposes bumps to the lock', () => {
+    const isWatched = hasUpdate('pip', `/${ZIZMOR_LOCK_DIR}`);
+    expect(isWatched).toBe(true);
+  });
+
+  /**
+   * This scan also runs on every merge to main. A bump that skipped it on the
+   * pull request would surface a new audit as a red main, after the merge.
+   */
+  it('[WSG-16] a lock-only change runs the scan on its pull request', () => {
+    const paths = loadWorkflow().on?.pull_request?.paths ?? [];
+    expect(paths).toContain(`${ZIZMOR_LOCK_DIR}/**`);
+  });
+
+  /** The same bump must run this suite; for a lock-only diff only `ci_scripts` can start it. */
+  it('[WSG-17] a lock-only change runs this suite', () => {
+    const detector = ciScriptsDetector();
+    expect(detector).toContain('^\\.github/zizmor/');
   });
 
   /**
