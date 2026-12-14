@@ -28,7 +28,7 @@ type BundleDecoder = typeof decodeWarmBundle;
 /** What a stored bundle is checked against. */
 type BundleExpectation = Parameters<BundleDecoder>[1];
 
-/** A bundle or its rejection. */
+/** A bundle or its refusal. */
 type BundleOutcome = Promise<Procedure<IWarmBundle>>;
 
 /** One open: the stored token and what it must hold. */
@@ -97,7 +97,7 @@ function settledOutcome(entry: IMemoEntry): Promise<Procedure<IWarmBundle> | fal
  * Decode afresh, keeping the pending decode as the run's entry.
  * @param memo - Decoder and run slot.
  * @param request - Token and expectation.
- * @returns The caller's own copy of the bundle, or the rejection.
+ * @returns The caller's own copy of the bundle, or the refusal.
  */
 async function freshOpen(memo: IMemo, request: IOpenRequest): BundleOutcome {
   const kept = keptRequest(request);
@@ -113,12 +113,13 @@ async function freshOpen(memo: IMemo, request: IOpenRequest): BundleOutcome {
  * equal open finds the pending decode.
  * @param memo - Decoder and run slot.
  * @param request - Token and expectation.
- * @returns The caller's own copy of the bundle, or the rejection.
+ * @returns The caller's own copy of the bundle, or the refusal.
  */
 async function openOnce(memo: IMemo, request: IOpenRequest): BundleOutcome {
   const kept = memo.slot.read();
   const entry = servingEntry(kept, request);
-  const reused = entry === false ? false : await settledOutcome(entry);
+  if (entry === false) return freshOpen(memo, request);
+  const reused = await settledOutcome(entry);
   if (reused === false) return freshOpen(memo, request);
   return ownCopy(reused);
 }
@@ -134,7 +135,7 @@ function createWarmBundleMemo(decode: BundleDecoder): BundleDecoder {
    * Open a stored bundle in the current run.
    * @param token - Stored token.
    * @param expected - What the bundle must hold.
-   * @returns The caller's own copy of the bundle, or the rejection.
+   * @returns The caller's own copy of the bundle, or the refusal.
    */
   const open = (token: string, expected: BundleExpectation): BundleOutcome =>
     openOnce(memo, { token, expected });
