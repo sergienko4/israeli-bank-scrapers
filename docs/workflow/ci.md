@@ -7,6 +7,7 @@ source-files:
   - .github/workflows/cache-cleanup.yml
   - .github/workflows/dev-tooling-watch.yml
   - .github/scripts/ci/detect-changes.sh
+  - .github/scripts/ci/pr-diff-base.sh
   - .github/actions/setup-consumer-runtime/action.yml
   - .github/scripts/ci/consumer-install.sh
   - .github/scripts/ci/consumer-smoke.cjs
@@ -280,6 +281,29 @@ opens. The report is on the run's summary. One issue labelled
 that run, after `fail` or `error`, and closed after `pass` or `no-candidate`.
 See [Dependency updates](dependency-updates.md#the-dev-tooling-watch).
 
+## Which base a PR is compared against
+
+BLUF: a gate that diffs a pull request compares it with the first parent of
+the merge commit CI checks out, not with `pull_request.base.sha`.
+`PrDiffBaseGate.test.ts` pins this.
+
+- **Why.** CI checks out GitHub's test merge commit, whose parents are the
+  base branch tip and the PR head. `pull_request.base.sha` can lag that tip,
+  and a diff from it counts every commit merged to main since as the PR's own
+  change. That is how a lockfile bump merged in #921 failed docs staleness
+  on #923 until #923 was rebased.
+- **Resolved once per workflow.** `.github/scripts/ci/pr-diff-base.sh` runs
+  in `Detect changes`, which exports the result as `base_sha` to the Static
+  checks gates, decoupling included, and to the PII denylist scan.
+  `pr-body-check.yml` runs it again for its own gates.
+- **Only on the PR's merge commit.** The script takes the first parent only
+  when the checkout's second parent is the PR head. On any other checkout it
+  warns and uses `pull_request.base.sha`.
+- **Fails closed.** On a pull request with no full commit SHA to offer, it
+  fails: a gate handed an empty base diffs nothing and passes. Off a pull
+  request it outputs an empty base, and each gate keeps its own fallback.
+- **The memory gate** still checks out `pull_request.base.sha`.
+
 ## Static checks
 
 BLUF: one job, `Static checks`, runs the lint and type steps plus short
@@ -313,12 +337,14 @@ push inside the account's concurrent-job limit.
   ran nowhere but the pre-commit hook, which a fresh clone does not install
   and `--no-verify` skips. They are foreground steps here now, each triggered
   at least as widely as what can break it; fixture PII and CodeRabbit filters
-  are dependency-free and run on every run. `Added lines carry no known real
-PII value` runs the staged-PII guard over the pull request's additions
-  (`BASE_SHA` = the base commit), bot PRs included. The pre-commit hook keeps
-  only fast, change-scoped and leak-preventing gates, and
-  `HookGatesInCi.test.ts` fails if a gate left in the hook has no step here.
-  See [Pre-commit hook](pre-commit.md).
+  are dependency-free and run on every run. The staged-PII guard runs in its
+  own `PII denylist scan` job over the pull request's additions, diffed from
+  the base in
+  [Which base a PR is compared against](#which-base-a-pr-is-compared-against).
+  Fork and Dependabot PRs get no `PII_DENYLIST_KEY`, so there it warns and
+  skips. The pre-commit hook keeps only fast, change-scoped and
+  leak-preventing gates, and `HookGatesInCi.test.ts` fails if a gate left in
+  the hook has no step in `pr.yml`. See [Pre-commit hook](pre-commit.md).
 - **Baseline tamper guards.** The cycle and layer-direction ratchets trust
   the working-tree baseline, so a PR could add a violation and its baseline
   entry together. Their guard steps fetch the PR base baseline and fail when

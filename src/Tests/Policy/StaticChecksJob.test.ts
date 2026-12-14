@@ -58,14 +58,17 @@ const FULL_SUITE = "needs.changes.outputs.full_suite == 'true'";
 const METRICS = "needs.changes.outputs.metrics == 'true'";
 const CI_SCRIPTS = "needs.changes.outputs.ci_scripts == 'true'";
 
-/** The decoupling gate, pinned whole; its threshold reaches the composite as step env. */
+/**
+ * The decoupling gate, pinned whole; its threshold and the base `Detect
+ * changes` resolved reach the composite as step env.
+ */
 const DECOUPLING_STEP = {
   name: 'Decoupling',
   if: `${FULL_SUITE} || ${METRICS} || ${CI_SCRIPTS}`,
   background: true,
   'timeout-minutes': 15,
   uses: DECOUPLING_ACTION,
-  env: { THRESHOLD_PCT: '10' },
+  env: { THRESHOLD_PCT: '10', BASE_SHA: '${{ needs.changes.outputs.base_sha }}' },
 };
 
 /** The background steps, in order. Adding one means reviewing it for shared writes. */

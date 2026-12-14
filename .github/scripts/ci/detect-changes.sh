@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Detect which file groups this PR / push changed.
 # ================================================
-# Inputs (from env, set by pr.yml validate job):
-#   BASE_SHA — the merge-base on the PR target branch, or the SHA
-#              before the push on a push-to-main event.
+# Inputs (env):
+#   BASE_SHA — on a pull request, the merge commit's first parent, which
+#              pr-diff-base.sh resolves in pr.yml's `changes` job; on a
+#              push to main, the SHA before the push; empty on a manual run.
 #
 # Outputs (written to $GITHUB_OUTPUT, consumed by step-level `if:`
 #          guards in pr.yml and by `needs.validate.outputs.*` on
@@ -137,9 +138,9 @@ if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
   git fetch --no-tags --depth 1 origin "${BASE_SHA}" 2>/dev/null || true
 fi
 
-# `...HEAD` (three dots) compares HEAD against the merge-base with
-# BASE_SHA, which is what we want for PRs: files the PR added/changed,
-# not files main moved meanwhile.
+# `...HEAD` (three dots) diffs HEAD against its merge base with
+# BASE_SHA. On a pull request HEAD is the merge commit and BASE_SHA
+# its first parent, so the diff holds only the files the PR changes.
 #
 # `--no-renames` keeps a rename visible as a delete plus an add. Git
 # detects renames by default and `--name-only` then prints only the

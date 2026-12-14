@@ -4,8 +4,8 @@
 # Fails CI when a new public export under `src/Scrapers/Pipeline/`
 # ships without any mention in `docs/`.
 #
-# Inputs (from env, set by .github/workflows/docs-coverage.yml):
-#   BASE_SHA  — the merge-base commit on the PR's target branch.
+# Inputs (from env, set by the Static checks job in pr.yml):
+#   BASE_SHA  — the merge commit's first parent (see pr-diff-base.sh).
 #               Used as the "before" snapshot for symbol diffing.
 #   BASE_REF  — informational; printed in the failure message so the
 #               reviewer knows which branch we diffed against.

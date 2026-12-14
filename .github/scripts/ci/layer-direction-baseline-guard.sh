@@ -6,7 +6,8 @@
 # diff. This guard asserts both files only shrink relative to the PR base.
 #
 # Inputs:
-#   BASE_SHA — the pull request's base commit.
+#   BASE_SHA — the pull request's base: the merge commit's first parent
+#              (see pr-diff-base.sh).
 #   BASE_REF — the base branch name, used when the SHA is not local yet.
 #
 # An absent policy or baseline on the base branch is an establishment PR.

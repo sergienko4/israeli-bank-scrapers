@@ -148,15 +148,25 @@ jobs:
       # Use `needs.validate.outputs.<name>` from downstream jobs (validate re-emits these).
       trusted_event: ${{ steps.gate.outputs.trusted_event }}
       real_gates_enabled: ${{ steps.gate.outputs.real_gates_enabled }}
+      # The commit this pull request is compared with: the merge commit's
+      # first parent, not `pull_request.base.sha`, which can lag main.
+      # Empty on a manual run. See pr-diff-base.sh.
+      base_sha: ${{ steps.base.outputs.base_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Resolve the diff base
+        id: base
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash .github/scripts/ci/pr-diff-base.sh
       - name: Detect changed file groups
         id: changes
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ steps.base.outputs.base_sha }}
         run: bash .github/scripts/ci/detect-changes.sh
       - name: Compute gate booleans
         id: gate
@@ -298,13 +308,14 @@ jobs:
         uses: $/.github/actions/decoupling-gate
         env:
           THRESHOLD_PCT: '10'
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
       - name: Docs staleness canary
         if: github.event_name == 'pull_request' && steps.bot.outputs.skip != 'true'
         background: true
         timeout-minutes: 10
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
         run: bash .github/scripts/ci/docs-staleness.sh
 
       # `deps` is here, not just `full_suite`, because a lint-rule bump lands
@@ -382,7 +393,7 @@ jobs:
       - name: Compatibility versions are released or unreleased
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha || 'origin/main' }}
         run: node scripts/check-compatibility-versions.mjs --base "$BASE_SHA"
 
       # The Node range we advertise and the range we test drift apart in four
@@ -482,7 +493,7 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && (github.event_name == 'pull_request' && needs.changes.outputs.pipeline_ts == 'true') }}
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
         run: bash .github/scripts/ci/docs-coverage.sh
 
       - name: CI scripts smoke test
@@ -527,7 +538,7 @@ jobs:
       - name: Cycle baseline tamper-guard
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && (github.event_name == 'pull_request' && needs.changes.outputs.src == 'true') }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           base_file="${RUNNER_TEMP}/base-cycles-baseline.json"
@@ -543,7 +554,7 @@ jobs:
       - name: Layer-direction baseline tamper-guard
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && (github.event_name == 'pull_request' && (needs.changes.outputs.src == 'true' || needs.changes.outputs.ci_scripts == 'true')) }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: bash .github/scripts/ci/layer-direction-baseline-guard.sh
 
@@ -577,7 +588,7 @@ jobs:
       - name: Dead-code baseline tamper-guard
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && (github.event_name == 'pull_request' && needs.changes.outputs.src == 'true') }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           base_file="${RUNNER_TEMP}/base-dead-code-baseline.json"
@@ -662,7 +673,7 @@ jobs:
           package-manager-cache: false
       - name: Added lines carry no known real PII value
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           PII_DENYLIST_KEY: ${{ secrets.PII_DENYLIST_KEY }}
           PII_DENYLIST_KEY_REQUIRED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
         run: npm run lint:pii-staged

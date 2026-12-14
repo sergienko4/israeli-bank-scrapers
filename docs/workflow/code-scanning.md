@@ -636,7 +636,10 @@ changes too often to bind to this page, so the test guards it instead. When
 the pre-commit quality gates run, the docs-staleness hook flags this page if a
 bound file changes. The docs staleness step of the `Static checks` job in
 `pr.yml` runs the same check
-on every pull request that `is-bot-pr.cjs` does not exempt. Bot pull requests
+on every pull request that `is-bot-pr.cjs` does not exempt. It diffs from the
+merge commit's first parent, which `Detect changes` resolves, so a bound file
+changed on main after the pull request opened is not counted as its change.
+Bot pull requests
 are exempt through that predicate: Dependabot action bumps and release-please
 version bumps routinely touch bound files, and a bot cannot update this page.
 The predicate also exempts any same-repository branch named `dependabot/…` or
