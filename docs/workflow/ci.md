@@ -302,6 +302,9 @@ the merge commit CI checks out, not with `pull_request.base.sha`.
 - **Fails closed.** On a pull request with no full commit SHA to offer, it
   fails: a gate handed an empty base diffs nothing and passes. Off a pull
   request it outputs an empty base, and each gate keeps its own fallback.
+- **Staged scans get it as `BASE_SHA`.** With it empty, the PII and
+  plan-refs scans read the index instead, which is empty in CI, and pass.
+  Each CI step that runs one sets it to the resolved base.
 - **The memory gate** still checks out `pull_request.base.sha`.
 
 ## Static checks

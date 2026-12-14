@@ -26,6 +26,8 @@
  *          and its workflow's `changes` job exports the resolver's output
  *   PDB-7  a job that reads `steps.base.outputs.base_sha` runs the pinned
  *          resolver step, once, before the first step that reads it
+ *   PDB-8  each step that runs a staged scan hands it a resolved base: on
+ *          an empty `BASE_SHA` it reads the index, empty in CI, and passes
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -71,6 +73,24 @@ const EVENT_BASE_READERS = [
   '.github/workflows/pr.yml#package-factory/Check out the merge base',
 ];
 
+/** A step that runs a staged scan, by its npm script or its file. */
+const STAGED_SCAN = /\blint:(?:pii-staged|plan-refs)\b|\bcheck-(?:staged-pii|plan-refs)\./u;
+
+/** A step that runs a staged scan, as `file#job/step`, and the `BASE_SHA` it sets. */
+type ScanBase = readonly [step: string, baseSha: string | undefined];
+
+/** Every step that runs a staged scan, and the base it hands it, in file order. */
+const STAGED_SCAN_BASES: readonly ScanBase[] = [
+  [
+    '.github/workflows/pr-body-check.yml#body-check/Added lines cite no local planning IDs',
+    `\${{ ${STEPS_BASE} }}`,
+  ],
+  [
+    '.github/workflows/pr.yml#pii-scan/Added lines carry no known real PII value',
+    `\${{ ${NEEDS_BASE} }}`,
+  ],
+];
+
 /** A tracked workflow, or a composite action's metadata. */
 const ACTIONS_FILE = /^\.github\/(?:workflows\/[^/]+|actions\/[^/]+\/action)\.ya?ml$/u;
 
@@ -78,6 +98,8 @@ const ACTIONS_FILE = /^\.github\/(?:workflows\/[^/]+|actions\/[^/]+\/action)\.ya
 interface IStep {
   readonly id?: string;
   readonly name?: string;
+  readonly run?: string;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** The parts of a job this suite reads; a composite's `runs` has the same `steps`. */
@@ -141,6 +163,18 @@ function jobsOf(path: string): readonly (readonly [string, IJob])[] {
 }
 
 /**
+ * How this suite names a step.
+ *
+ * @param path - Repo-relative path.
+ * @param jobId - The step's job.
+ * @param step - The step.
+ * @returns The step as `file#job/step`.
+ */
+function stepLabel(path: string, jobId: string, step: IStep): string {
+  return `${path}#${jobId}/${step.name ?? step.id ?? ''}`;
+}
+
+/**
  * Every step of a file that mentions an expression.
  *
  * @param path - Repo-relative path.
@@ -151,7 +185,21 @@ function stepsReading(path: string, expression: string): readonly string[] {
   return jobsOf(path).flatMap(([jobId, job]): string[] => {
     const steps = job.steps ?? [];
     const readers = steps.filter((step): boolean => JSON.stringify(step).includes(expression));
-    return readers.map((step): string => `${path}#${jobId}/${step.name ?? step.id ?? ''}`);
+    return readers.map((step): string => stepLabel(path, jobId, step));
+  });
+}
+
+/**
+ * Every step of a file that runs a staged scan, with the base it hands it.
+ *
+ * @param path - Repo-relative path.
+ * @returns Each scan's step and `BASE_SHA`, in file order.
+ */
+function stagedScanBases(path: string): readonly ScanBase[] {
+  return jobsOf(path).flatMap(([jobId, job]): ScanBase[] => {
+    const steps = job.steps ?? [];
+    const scans = steps.filter((step): boolean => STAGED_SCAN.test(step.run ?? ''));
+    return scans.map((step): ScanBase => [stepLabel(path, jobId, step), step.env?.BASE_SHA]);
   });
 }
 
@@ -469,4 +517,9 @@ describe('PrDiffBaseGate', () => {
       expect(resolverAt).toBeLessThan(firstReaderAt);
     },
   );
+
+  it('[PDB-8] StagedScan_ShouldGetAResolvedBase', () => {
+    const scans = ACTIONS_FILES.flatMap(stagedScanBases);
+    expect(scans).toStrictEqual(STAGED_SCAN_BASES);
+  });
 });
