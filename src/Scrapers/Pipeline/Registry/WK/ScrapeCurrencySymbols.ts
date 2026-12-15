@@ -1,0 +1,116 @@
+/**
+ * Currency symbol to ISO-4217 code table that `normalizeCurrency` reads.
+ *
+ * <p>A symbol that several currencies use, with or without a trailing
+ * dot (for example `Br`, `Bs`, `Fr`, `K`, `kr`, `lei`, `FCFA`, `Rs`,
+ * `C$`), is deliberately left out, so it passes through unchanged instead
+ * of being guessed. Where one currency is the common reading, it owns the
+ * symbol: `$` USD, `£` GBP, `¥` JPY, `₩` KRW, and `₡` CRC, because El
+ * Salvador has used the US dollar instead of its colón since 2001.
+ *
+ * <p>Codes come from the active ISO-4217 list:
+ * https://en.wikipedia.org/wiki/ISO_4217#Active_codes_(list_one),
+ * https://www.iban.com/currency-codes.
+ *
+ * <p>Symbols come from two published lists and from the Unicode CLDR
+ * English symbols that `Intl.NumberFormat` reports:
+ * https://gist.github.com/sgraaf/21d5919940844c9f0c12f147ed45953d,
+ * https://currencyfreaks.com/currency-symbols/all-countries,
+ * https://cldr.unicode.org.
+ */
+
+/** ISO-4217 code → the symbols that resolve to it. */
+const CURRENCY_SYMBOLS = {
+  AED: ['د.إ'],
+  AFN: ['؋'],
+  AMD: ['֏'],
+  AOA: ['Kz'],
+  AUD: ['A$'],
+  AZN: ['₼'],
+  BAM: ['KM'],
+  BDT: ['৳'],
+  BHD: ['.د.ب', 'BD'],
+  BRL: ['R$'],
+  BTN: ['Nu', 'Nu.'],
+  CAD: ['CA$'],
+  CNY: ['CN¥'],
+  CRC: ['₡'],
+  CZK: ['Kč'],
+  DOP: ['RD$'],
+  DZD: ['د.ج', 'دج'],
+  EGP: ['E£'],
+  ERN: ['Nfk'],
+  EUR: ['€'],
+  GBP: ['£'],
+  GEL: ['₾'],
+  GHS: ['GH₵', '₵'],
+  GMD: ['D'],
+  GNF: ['FG'],
+  GTQ: ['Q'],
+  HKD: ['HK$'],
+  HTG: ['G'],
+  HUF: ['Ft'],
+  IDR: ['Rp'],
+  ILS: ['₪', 'שח', 'ש"ח', 'NIS'],
+  INR: ['₹'],
+  IQD: ['ع.د'],
+  JOD: ['JD', 'د.ا'],
+  JPY: ['¥'],
+  KES: ['KSh'],
+  KGS: ['⃀'],
+  KHR: ['៛'],
+  KMF: ['CF'],
+  KRW: ['₩'],
+  KWD: ['KD', 'د.ك'],
+  KZT: ['₸'],
+  LAK: ['₭'],
+  LBP: ['L£', 'ل.ل', 'ل.ل.'],
+  LYD: ['LD', 'ل.د'],
+  MAD: ['د.م.'],
+  MGA: ['Ar'],
+  MKD: ['ден'],
+  MMK: ['Ks'],
+  MNT: ['₮'],
+  MOP: ['MOP$'],
+  MRU: ['UM'],
+  MVR: ['.ރ', 'Rf'],
+  MWK: ['MK'],
+  MXN: ['MX$'],
+  MYR: ['RM'],
+  MZN: ['MT'],
+  NGN: ['₦'],
+  NPR: ['रू'],
+  NZD: ['NZ$'],
+  OMR: ['ر.ع.'],
+  PAB: ['B/.'],
+  PEN: ['S/', 'S/.'],
+  PHP: ['₱'],
+  PLN: ['zł'],
+  PYG: ['₲'],
+  QAR: ['QR', 'ر.ق'],
+  RSD: ['din', 'дин.'],
+  RUB: ['₽'],
+  RWF: ['RF'],
+  SDG: ['ج.س.'],
+  SLE: ['Le'],
+  STN: ['Db'],
+  THB: ['฿'],
+  TJS: ['SM'],
+  TMT: ['m.'],
+  TND: ['د.ت'],
+  TOP: ['T$'],
+  TRY: ['₺'],
+  TWD: ['NT$'],
+  UAH: ['₴'],
+  USD: ['$'],
+  UZS: ['Sʻ', 'soʻm'],
+  VND: ['₫'],
+  VUV: ['Vt'],
+  XCD: ['EC$'],
+  XCG: ['Cg.'],
+  XPF: ['CFPF'],
+  ZAR: ['R'],
+  ZMW: ['ZK'],
+} satisfies Record<string, string[]>;
+
+export default CURRENCY_SYMBOLS;

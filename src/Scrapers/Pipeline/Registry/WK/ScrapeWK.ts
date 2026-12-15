@@ -12,4 +12,5 @@ export const KNOWN_DATE_FORMATS: string[] = [
   'YYYY.MM.DDTHH:mm:ss',
 ];
 
+export { default as CURRENCY_SYMBOLS } from './ScrapeCurrencySymbols.js';
 export { default as PIPELINE_WELL_KNOWN_TXN_FIELDS } from './ScrapeFieldMappings.js';

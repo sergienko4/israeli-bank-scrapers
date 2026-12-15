@@ -4,6 +4,7 @@ source-files:
   - src/Scrapers/Pipeline/Mediator/Scrape/TxnMapper/TxnCurrency.ts
   - src/Scrapers/Pipeline/Mediator/Scrape/TxnMapper/TxnMapper.ts
   - src/Scrapers/Pipeline/Registry/WK/ScrapeFieldMappings.ts
+  - src/Scrapers/Pipeline/Registry/WK/ScrapeCurrencySymbols.ts
 ---
 
 # Transaction currency — which code `originalCurrency` reports
@@ -21,10 +22,10 @@ the same row. Picking the right one is owned by
 
 `findCurrencyHit` matches the WK `currency` alias list in
 `ScrapeFieldMappings.ts`. The list is **first-match-wins**, so its order is the
-contract. The currency and shekel-alias lists are the only
-`ScrapeFieldMappings` tables this page describes, apart from the VisaCal amount
-pairing below; the transaction dictionary is that module's default export, and
-account-side fields no longer live there.
+contract. The currency list is the only `ScrapeFieldMappings` table this page
+describes, apart from the VisaCal amount pairing below; the transaction
+dictionary is that module's default export, and account-side fields no longer
+live there.
 
 1. `bancsCurrency`, `trnCurrencySymbol`, `currency`
 2. `originalCurrencyIso` — ISO-4217 text
@@ -72,9 +73,21 @@ The first record that yields a usable hit decides; alias order applies
 
 ## Normalisation
 
-`normalizeCurrency` maps the shekel aliases from WK `shekelAliases`
-(`שח`, `ש"ח`, `NIS`, `₪`) to `ILS` and passes every other value through. When
-no record yields a usable hit, the mapper falls back to `ILS`.
+`normalizeCurrency` looks the raw value up in the WK `CURRENCY_SYMBOLS` table
+in `ScrapeCurrencySymbols.ts`, which lists the symbols that resolve to each
+ISO-4217 code: `₪`, `שח`, `ש"ח` and `NIS` become `ILS`, `$` becomes `USD`, `€`
+becomes `EUR`, `£` becomes `GBP`. A value that is not a listed symbol passes
+through unchanged. That covers ISO codes, and it covers symbols that several
+currencies share, with or without a trailing dot (`C$`, `kr`, `Fr`, `Rs`,
+`lei`, `FCFA` and the like), which the table leaves out on purpose because any
+single mapping would mislabel the others. Five shared symbols are mapped
+anyway, to the currency that is their common reading: `$` to `USD`, `£` to
+`GBP`, `¥` to `JPY`, `₩` to `KRW` and `₡` to `CRC` (El Salvador has used the
+US dollar instead of its colón since 2001). A `$` that a provider uses for
+another dollar is therefore reported as `USD`. Before
+[#931](https://github.com/sergienko4/israeli-bank-scrapers/issues/931) only the
+shekel aliases were mapped, so a VisaCal foreign purchase reported `$` instead
+of `USD`. When no record yields a usable hit, the mapper falls back to `ILS`.
 `chargedCurrency` goes through the same `normalizeCurrency` step. An absent
 `chargedCurrency` stays `undefined`; the mapper does not copy
 `originalCurrency` into it.
@@ -117,12 +130,21 @@ table is maintained; adding one would mean owning an undocumented provider enum.
 
 Add the field name to the WK `currency` list at the position that reflects its
 trust: ISO text above any numeric or symbolic code that can appear on the same
-row. Then extend the contract test.
+row. If the provider sends a currency symbol, check that it is in
+`CURRENCY_SYMBOLS`. If several currencies share it, leave it out and add it to
+`SHARED_SYMBOLS` in `ScrapeCurrencySymbols.test.ts`; the five common readings
+above are the only shared symbols the table maps. Then extend the contract
+test.
 
 The contract is `CrossBankCurrency.test.ts`. It maps captured-shape Amex and
 Isracard fixtures through the real `autoMapTransaction` entry point (the mapper module default), and pins
-the alias precedence and the blank-alias fall-through on minimal records. The
-[docs staleness gate](../workflow/docs-coverage.md) fails if `TxnCurrency.ts`,
-`TxnMapper.ts` (the `ILS` fallback and `chargedCurrency` normalisation) or
-`ScrapeFieldMappings.ts` (the alias order) is edited without this page being
+the alias precedence and the blank-alias fall-through on minimal records.
+`ScrapeCurrencySymbols.test.ts` pins the symbol table: every key is a
+three-letter code, no symbol belongs to two codes and the shared symbols stay
+out (both checks ignore a trailing dot), and `NIS` is the only symbol shaped
+like an ISO code, so no listed symbol shadows a real code. The
+[docs staleness gate](../workflow/ci.md) fails if
+`TxnCurrency.ts`, `TxnMapper.ts` (the `ILS` fallback and `chargedCurrency`
+normalisation), `ScrapeFieldMappings.ts` (the alias order) or
+`ScrapeCurrencySymbols.ts` (the symbol table) is edited without this page being
 updated.

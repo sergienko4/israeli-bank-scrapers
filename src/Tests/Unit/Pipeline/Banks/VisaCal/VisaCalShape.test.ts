@@ -335,6 +335,6 @@ describe('VisaCal charge sign, end to end through the shape', () => {
     expect(txn.chargedAmount).toBe(-84.78);
     expect(txn.chargedCurrency).toBe('ILS');
     expect(txn.originalAmount).toBe(-24.99);
-    expect(txn.originalCurrency).toBe('$');
+    expect(txn.originalCurrency).toBe('USD');
   });
 });

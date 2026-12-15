@@ -74,14 +74,34 @@ describe('TxnMapper — branch completion', () => {
     expect(txn.chargedAmount).toBe(-60);
   });
 
-  it('normalizeCurrency converts shekel alias to ILS', () => {
+  const currencyRows: readonly (readonly [string, string])[] = [
+    ['₪', 'ILS'],
+    ['שח', 'ILS'],
+    ['ש"ח', 'ILS'],
+    ['NIS', 'ILS'],
+    ['$', 'USD'],
+    ['€', 'EUR'],
+    ['£', 'GBP'],
+    ['¥', 'JPY'],
+    ['₩', 'KRW'],
+    ['₡', 'CRC'],
+    ['USD', 'USD'],
+    ['C$', 'C$'],
+    ['lei', 'lei'],
+    ['FCFA', 'FCFA'],
+    ['constructor', 'constructor'],
+  ];
+
+  it.each(currencyRows)('normalizeCurrency maps %s to %s', (symbol, expected) => {
     const raw = {
       date: '2026-01-15',
       amount: -50,
       description: 'x',
-      currency: '₪',
+      currency: symbol,
+      debCrdCurrencySymbol: symbol,
     };
     const txn = mapOne(raw);
-    expect(txn.originalCurrency).toBe('ILS');
+    expect(txn.originalCurrency).toBe(expected);
+    expect(txn.chargedCurrency).toBe(expected);
   });
 });
