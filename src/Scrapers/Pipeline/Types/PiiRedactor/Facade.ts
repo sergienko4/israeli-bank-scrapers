@@ -9,17 +9,15 @@
  * logger arguments) and re-exports the routing/dispatch surfaces
  * the parent barrel (`Types/PiiRedactor.ts`) consumes.
  *
- * Auth credentials (token / OTP / cookie) are matched FIRST inside
- * `redact()` and ALWAYS produce a stable hint — `PII_REDACTION=off`
- * cannot leak them through this entry point.
+ * `redact()` never reads `PII_REDACTION`: every value, auth credentials
+ * (token / OTP / cookie) included, yields a stable hint, so the switch
+ * cannot leak anything through this entry point.
  *
- * Destinations covered (no bypass paths):
- *  - Pino terminal stream (pino-pretty)         via createCensorFn()
- *  - Pino file stream (pipeline.log)            via createCensorFn()
- *  - NetworkDiscovery.dumpResponseBody          via redactJsonBody()
- *  - FixtureCapture HTML / metadata writers     via redactHtml() /
- *                                               redactJsonBody()
- *  - Test result formatter                      via per-strategy exports
+ * The Pino censor (`createCensorFn()`) and the per-strategy exports other
+ * than the error-log ones, such as `redactJsonBody()` and `redactHtml()`,
+ * honour the switch: with `PII_REDACTION=off` they pass values through,
+ * auth credentials included. The censor still masks a key it has no
+ * strategy for.
  *
  * Spec: pipeline-decoupling-master-2026-05-28 / phase-6 / spec.txt §3.
  */
@@ -32,8 +30,8 @@ export { createCensorFn } from './Dispatch.js';
 export { classifyKey, PATH_TAIL_TO_CATEGORY } from './Routing.js';
 
 /**
- * Inner classification body for {@link redact}. Auth-credential
- * sniffers run FIRST so `PII_REDACTION=off` cannot leak them.
+ * Inner classification body for {@link redact}. Never reads
+ * `PII_REDACTION`, so every string, credential or not, maps to a hint.
  * @param value - Candidate string already proven to be a string.
  * @returns Stable hint string.
  */
@@ -46,8 +44,8 @@ function redactStringValue(value: string): PiiHintString {
 
 /**
  * Unified PII redaction entry point. Default-deny: any unclassified
- * value yields {@link REDACTED_HINT}. Auth credentials (token / OTP /
- * cookie) are matched FIRST so `PII_REDACTION=off` cannot leak them.
+ * value yields {@link REDACTED_HINT}. It never reads `PII_REDACTION`, so
+ * auth credentials (token / OTP / cookie) stay masked with the switch off.
  * @param value - Arbitrary input value.
  * @returns Stable hint string.
  */

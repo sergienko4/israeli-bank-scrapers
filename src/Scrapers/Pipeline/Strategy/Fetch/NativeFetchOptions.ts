@@ -42,8 +42,8 @@ interface INativeFetchOptions {
   /** Headers each verb sends under the caller's; absent keeps JSON on every verb. */
   readonly defaultHeaders?: DefaultHeadersByVerb;
   /**
-   * Install the cap only when the call names a response-integrity policy.
-   * GraphQL uses this so an unbounded query keeps the base transport.
+   * Install the cap only when the call or the bank names a response-integrity
+   * policy; with neither, the call keeps the uncapped base transport.
    */
   readonly capOnlyWithIntegrity?: boolean;
 }

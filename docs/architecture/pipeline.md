@@ -116,7 +116,7 @@ The native transport is [`NativeFetchStrategy`](https://github.com/sergienko4/is
 - A request whose TCP connect times out (`UND_ERR_CONNECT_TIMEOUT`, detected by `isConnectTimeout`) is retried by `retryOnConnectTimeout` on a fresh connection, up to `NETWORK_CONNECT_RETRIES` times, each attempt with its own `timeoutMs` budget. Only a single-hop request is repeated (`redirect: 'manual'`, which every redirect policy sends): a connect timeout on such a request never reaches the server, so the retry cannot repeat an OTP or a payment, and a manual redirect replays only the hop that failed, never the original POST. A request that leaves redirects to `fetch` is never repeated, since its timeout may come from a later hop after the POST was already processed. The edge in front of some banks silently drops a share of new connections; their POSTs take this retry. Resets, DNS failures and aborts are not retried. Whatever failure remains reports its cause code, read by `errorCauseCodeOf` only when it is a well-formed uppercase identifier, for example `"<VERB> <url> network error: fetch failed (UND_ERR_CONNECT_TIMEOUT)"`.
 - A native bank may set `transport.isConnectRetryDisabled: true` to stop after the first connection timeout even on a manual hop. Banks that do not opt out retain the default.
 - A GET sends no default `content-type`; a POST still sends `application/json`. The factory passes `CAPPED_DEFAULT_HEADERS` as the strategy's `DefaultHeadersByVerb` option; the base strategy sends JSON on both verbs. A caller `Content-Type` in any letter case replaces the default, since `fetch` would otherwise join both values into one.
-- GraphQL passes `capOnlyWithIntegrity: true`: an operation that names no integrity policy keeps the uncapped base transport, exactly as before.
+- The native GraphQL strategy gets the same options, so every operation it sends is capped like a REST call. An operation with no integrity policy, from the call or the bank, has its body read stopped at the default 8 MiB `NETWORK_MAX_RESPONSE_BYTES` limit.
 
 `INativeFetchOptions` gives native REST and GraphQL strategies the same bank-wide
 redirect/status defaults, HTTP-failure body omission, per-request cap and default
@@ -243,8 +243,8 @@ result without accepting a parsed `{}` as a valid GraphQL envelope or sharing
 the verdict with another query.
 
 [`cancelResponseBody`](https://github.com/sergienko4/israeli-bank-scrapers/blob/{{BRANCH}}/src/Scrapers/Pipeline/Strategy/Fetch/ResponseBody.ts)
-releases bodies discarded by status decisions or redirect handling, including
-uncapped GraphQL responses. Cancellation failures retain the policy verdict
+releases bodies discarded by status decisions or redirect handling.
+Cancellation failures retain the policy verdict
 and emit a warning containing only the verb, log-safe URL and a fixed message;
 neither response content nor cancellation error text is logged. Responses
 left to a reader, including document-marker and WAF checks, remain untouched.

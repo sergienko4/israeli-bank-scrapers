@@ -87,9 +87,9 @@ function nativePolicies(args: IGraphQLTransportArgs): INativeFetchOptions {
 }
 
 /**
- * GraphQL policies: the shared native policies. Every GraphQL attempt is
- * capped by the request timeout, including operations without an integrity
- * policy; the byte cap still applies only when integrity is declared.
+ * GraphQL policies: the shared native policies. Every native GraphQL attempt
+ * is capped by the request timeout and the response byte limit; an operation
+ * with no integrity policy, from the call or the bank, gets the 8 MiB default.
  * @param args - Mediator args bundle.
  * @returns Policies for the GraphQL transport.
  */
