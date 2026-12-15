@@ -84,6 +84,7 @@ describe('TxnMapper — branch completion', () => {
     ['£', 'GBP'],
     ['¥', 'JPY'],
     ['₩', 'KRW'],
+    ['₡', 'CRC'],
     ['USD', 'USD'],
     ['C$', 'C$'],
     ['lei', 'lei'],

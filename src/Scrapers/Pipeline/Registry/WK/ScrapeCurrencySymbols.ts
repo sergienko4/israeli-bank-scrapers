@@ -1,19 +1,22 @@
 /**
  * Currency symbol to ISO-4217 code table that `normalizeCurrency` reads.
  *
- * <p>Built from the active ISO-4217 list and four cross-checked symbol
- * lists. A symbol that several currencies use, with or without a trailing
+ * <p>A symbol that several currencies use, with or without a trailing
  * dot (for example `Br`, `Bs`, `Fr`, `K`, `kr`, `lei`, `FCFA`, `Rs`,
  * `C$`), is deliberately left out, so it passes through unchanged instead
  * of being guessed. Where one currency is the common reading, it owns the
  * symbol: `$` USD, `£` GBP, `¥` JPY, `₩` KRW, and `₡` CRC, because El
  * Salvador has used the US dollar instead of its colón since 2001.
  *
- * <p>Sources:
+ * <p>Codes come from the active ISO-4217 list:
  * https://en.wikipedia.org/wiki/ISO_4217#Active_codes_(list_one),
- * https://www.iban.com/currency-codes,
+ * https://www.iban.com/currency-codes.
+ *
+ * <p>Symbols come from two published lists and from the Unicode CLDR
+ * English symbols that `Intl.NumberFormat` reports:
  * https://gist.github.com/sgraaf/21d5919940844c9f0c12f147ed45953d,
- * https://currencyfreaks.com/currency-symbols/all-countries.
+ * https://currencyfreaks.com/currency-symbols/all-countries,
+ * https://cldr.unicode.org.
  */
 
 /** ISO-4217 code → the symbols that resolve to it. */

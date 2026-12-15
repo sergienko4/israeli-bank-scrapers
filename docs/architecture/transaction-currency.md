@@ -143,7 +143,7 @@ the alias precedence and the blank-alias fall-through on minimal records.
 three-letter code, no symbol belongs to two codes and the shared symbols stay
 out (both checks ignore a trailing dot), and `NIS` is the only symbol shaped
 like an ISO code, so no listed symbol shadows a real code. The
-[docs staleness gate](../workflow/docs-coverage.md) fails if
+[docs staleness gate](../workflow/ci.md) fails if
 `TxnCurrency.ts`, `TxnMapper.ts` (the `ILS` fallback and `chargedCurrency`
 normalisation), `ScrapeFieldMappings.ts` (the alias order) or
 `ScrapeCurrencySymbols.ts` (the symbol table) is edited without this page being
