@@ -1,29 +1,36 @@
 /**
- * Phase 6 invariant — credentials no-bypass.
+ * Credentials no-bypass invariant of the unified {@link redact} entry point.
  *
- * Documents the EXISTING invariant of the unified {@link redact} entry
- * point: token / OTP / cookie shaped values must be redacted EVEN when
- * `PII_REDACTION=off`. Auth credentials are live security material and
- * MUST NOT leak through the dev-mode bypass other categories enjoy.
+ * Token, OTP and cookie shaped values must stay masked even in a run that
+ * sets `PII_REDACTION=off`: auth credentials are live security material, and
+ * the per-category strategies pass them through in that mode by design.
  *
- * GREEN at commit 1 (the entry point classifies credentials before
- * the bypass check) and GREEN through the Facade composition that
- * lands in commit 5 (the AuthCredentials strategy carries the
- * `alwaysRedact: true` flag).
- *
- * Permanent canary — Phase 7 / Phase 9 allowlists exempt this file
- * from the body-freeze rule.
+ * The default environment snapshot is read once, at import, so setting
+ * `process.env` afterwards would leave the switch on and prove nothing;
+ * each case runs in a run scope built from a snapshot with redaction off.
  */
 
+import { runWithBankContext } from '../../../../../../Scrapers/Pipeline/Logging/BankContext.js';
+import { readEnvironment } from '../../../../../../Scrapers/Pipeline/Types/Environment.js';
 import { redact } from '../../../../../../Scrapers/Pipeline/Types/PiiRedactor.js';
+import { isPiiRedactionDisabled } from '../../../../../../Scrapers/Pipeline/Types/PiiRedactor/Types.js';
+
+/** Execution snapshot with redaction switched off. */
+const REDACTION_OFF = readEnvironment({ PII_REDACTION: 'off' });
+
+/**
+ * Run a check inside an execution whose redaction switch is off.
+ * @param check - Body to run in the redaction-off scope.
+ * @returns The body's result.
+ */
+function withRedactionOff<T>(check: () => T): T {
+  return runWithBankContext('onezero', check, REDACTION_OFF);
+}
 
 describe('PiiRedactor credentials no-bypass invariant', () => {
-  beforeAll(() => {
-    process.env.PII_REDACTION = 'off';
-  });
-
-  afterAll(() => {
-    delete process.env.PII_REDACTION;
+  it('runs its cases with redaction switched off', () => {
+    const isOff = withRedactionOff(isPiiRedactionDisabled);
+    expect(isOff).toBe(true);
   });
 
   it.each([
@@ -31,7 +38,7 @@ describe('PiiRedactor credentials no-bypass invariant', () => {
     ['otp', '123456'],
     ['cookie', 'session=abc123def456'],
   ])('redacts %s shaped value even with PII_REDACTION=off', (_label, value) => {
-    const result = redact(value);
+    const result = withRedactionOff(() => redact(value));
     expect(result).not.toBe(value);
   });
 });

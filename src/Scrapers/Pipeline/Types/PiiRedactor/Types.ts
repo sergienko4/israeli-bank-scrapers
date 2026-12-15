@@ -46,15 +46,17 @@ export const AMOUNT_NEGATIVE_HINT = '-***' as const;
 export const AMOUNT_POSITIVE_HINT = '+***' as const;
 
 /**
- * Default-on PII redaction. Set `PII_REDACTION=off` in `.env` to pass
- * business-data values through unmasked during local debugging. Auth
- * credentials (`token`, `otp`, `cookie`) are NEVER bypassed even with
- * this on — the unified `redact()` entry point in the Facade enforces
- * the no-bypass invariant via the `AuthCredentials` strategy.
+ * Reports whether the active execution switched PII redaction off.
+ *
+ * Redaction is on by default; `PII_REDACTION=off` in `.env` shows raw values
+ * during local debugging. Only the value-only `redact()` entry point in the
+ * Facade and the error-log strategies ignore the switch; every other strategy
+ * then passes its value through, auth credentials (`token`, `otp`, `cookie`)
+ * included, so logs may hold live secrets.
  *
  * Reads the active execution's environment at redaction time, so overlapping
  * runs with different privacy snapshots do not share one import-time flag.
- * @returns Branded true when business-data redaction is disabled.
+ * @returns Branded true when redaction is off for the active execution.
  */
 export function isPiiRedactionDisabled(): PiiClassifierBool {
   return activeEnvironment().piiRedactionOff as PiiClassifierBool;

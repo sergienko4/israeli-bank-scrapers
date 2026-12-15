@@ -1,6 +1,7 @@
 /**
- * Capped transport builders for tests. Production wires the same options from
- * PIPELINE_BANK_CONFIG; tests need them without the registry.
+ * Capped transport builders for tests that need them without the registry.
+ * `cappedNative` uses the options production wires; `cappedGraphQL` also sets
+ * `capOnlyWithIntegrity`, which production GraphQL does not.
  */
 
 import { NETWORK_FETCH_TIMEOUT_MS } from '../../Scrapers/Pipeline/Strategy/Fetch/FetchConfig.js';
@@ -28,7 +29,8 @@ function cappedNative(baseUrl: string, options: INativeFetchOptions = {}): Nativ
 }
 
 /**
- * Build the capped GraphQL transport; it caps only operations with integrity.
+ * Build a GraphQL transport that caps only operations with an integrity
+ * policy, from the call or the bank, unlike production, which caps every one.
  * @param baseUrl - GraphQL endpoint every operation is POSTed to.
  * @param defaultHeaders - Headers merged under each call's extraHeaders.
  * @param options - Test overrides (for example an integrity policy).
