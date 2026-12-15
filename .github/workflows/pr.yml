@@ -1286,10 +1286,11 @@ jobs:
   # ──────────────────────────────────────────────────────────────
   # DNS Preflight — Israeli bank resolution sanity check.
   #
-  # Runs automatically on every PR push (NO approval gate) so the
-  # reviewer can see whether the runner can reach Israeli bank
-  # authoritative DNS BEFORE clicking the expensive E2E Real A
-  # approval. Mirrors the resolv.conf override + fail-loud warmup
+  # Has no approval gate of its own: it runs once `validate` passes,
+  # which on a PR first waits for the maintainer to approve the PII
+  # scan. The reviewer can then see whether the runner can reach
+  # Israeli bank authoritative DNS BEFORE clicking the expensive E2E
+  # Real A approval. Mirrors the resolv.conf override + fail-loud warmup
   # baked into the Real A and Real B jobs themselves; if this job
   # is RED, those jobs will also fail at their DNS step.
   #
