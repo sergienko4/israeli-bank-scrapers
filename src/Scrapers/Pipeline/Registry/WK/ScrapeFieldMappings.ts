@@ -63,7 +63,7 @@ const PIPELINE_WELL_KNOWN_TXN_FIELDS = {
   amount: [
     'bancsAmount',
     'OperationAmount',
-    'trnAmt',
+    'amtBeforeConvAndIndex',
     'dealSum',
     'dealSumOutbound',
     'paymentSum',
@@ -86,7 +86,7 @@ const PIPELINE_WELL_KNOWN_TXN_FIELDS = {
   creditAmount: ['creditAmount', 'credit', 'incomeAmount'],
   originalAmount: [
     'OperationAmount',
-    'amtBeforeConvAndIndex',
+    'trnAmt',
     'originalAmount',
     'dealSumOutbound',
     'paymentSumOutbound',

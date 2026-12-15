@@ -22,8 +22,9 @@ the same row. Picking the right one is owned by
 `findCurrencyHit` matches the WK `currency` alias list in
 `ScrapeFieldMappings.ts`. The list is **first-match-wins**, so its order is the
 contract. The currency and shekel-alias lists are the only
-`ScrapeFieldMappings` tables this page describes; the transaction dictionary is
-that module's default export, and account-side fields no longer live there.
+`ScrapeFieldMappings` tables this page describes, apart from the VisaCal amount
+pairing below; the transaction dictionary is that module's default export, and
+account-side fields no longer live there.
 
 1. `bancsCurrency`, `trnCurrencySymbol`, `currency`
 2. `originalCurrencyIso` — ISO-4217 text
@@ -88,6 +89,17 @@ Mizrahi relies on that fallback. Its `get428Index` rows carry `kodMatbea`,
 which is `null` in every captured row and is not in the alias list, so the rows
 report `ILS`, as the removed legacy scraper did. `MizrahiShape.test.ts` pins
 this.
+
+## Each amount keeps its own currency
+
+`originalCurrency` labels `originalAmount` and `chargedCurrency` labels
+`chargedAmount`, so each amount alias must sit in the list that matches its
+currency. On VisaCal rows `amtBeforeConvAndIndex` is the billed amount in
+`debCrdCurrencySymbol` and maps to `chargedAmount`; `trnAmt` is the purchase
+amount in `trnCurrencySymbol` and maps to `originalAmount`. Before
+[#931](https://github.com/sergienko4/israeli-bank-scrapers/issues/931) the two
+amount aliases were swapped, so a foreign purchase reported its dollar amount
+as the shekel charge. `VisaCalShape.test.ts` pins the pairing.
 
 ## Rejection diagnostics
 

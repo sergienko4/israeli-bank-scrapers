@@ -185,9 +185,10 @@ function applyDirectionWk(raw: ApiRecord, amount: number): number {
  * A refund is a refund in both currencies, so the charged and original amounts
  * of one record always share a direction — Isracard proves it even on a
  * foreign-currency refund, where the two differ in magnitude and currency but
- * agree in sign. Some issuers sign only one of them: VisaCal sends `trnAmt` as
- * an unsigned magnitude while `amtBeforeConvAndIndex` carries the minus, so its
- * refunds arrived looking like charges in the field consumers actually read.
+ * agree in sign. Some issuers sign only one of them: VisaCal signs the charged
+ * `amtBeforeConvAndIndex` but sends the original `trnAmt` as an unsigned
+ * magnitude, so without reconciliation a refund's original amount would read
+ * as a charge.
  *
  * A negative value is unambiguous evidence of a credit; a positive one cannot
  * distinguish "charge" from "unsigned magnitude". So when the two disagree, the
