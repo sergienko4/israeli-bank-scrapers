@@ -140,12 +140,13 @@ function listVerdict(key, listFile) {
 }
 
 /**
- * A value's new list entry. Hashing a non-string throws an error that echoes
- * it, and an entry made for a value shorter than any token once the spaces
- * around it are dropped, under no key, or under a key the list was not made
- * with, is a valid digest that no scan matches. So the value is checked
- * before anything is read or hashed, then the key must match the list's
- * key-check line. A refusal names neither the key nor the value.
+ * A value's new list entry. The value is checked before anything is read or
+ * hashed: hashing a non-string throws an error that echoes it, and no scanned
+ * token is shorter than 3 characters, so a shorter value never matches. The
+ * spaces around a value do not count toward the 3, as spaces are not PII.
+ * Then the key must match the list's key-check line: an entry made under no
+ * key, or under a key the list was not made with, is a valid digest that no
+ * scan matches. A refusal names neither the key nor the value.
  */
 function newEntry(key, value, listFile = DENYLIST_FILE) {
   const verdict = isListable(value) ? listVerdict(key, listFile) : 'unlistable';

@@ -1162,11 +1162,11 @@ jobs:
   #   skipped, and `skipped` is an allowed result here).
   #
   #   Verify step fails the aggregator when ANY needed job reports a
-  #   result other than `success` or `skipped` — not only `failure` or
-  #   `cancelled`: a macOS leg that never got a runner once reported
-  #   `abandoned` and passed as green. Such a PR now waits until the
-  #   job is re-run. `skipped` passes, as the legitimate outcome for
-  #   src=false short-circuits.
+  #   result other than `success` or `skipped`. GitHub reports more
+  #   than `failure` and `cancelled`: a macOS leg that never got a
+  #   runner once reported `abandoned`, which passed as green. Such a
+  #   PR waits until that job is re-run. `skipped` passes, as the
+  #   legitimate outcome for src=false short-circuits.
   # ──────────────────────────────────────────────────────────────
   validate:
     name: Validate

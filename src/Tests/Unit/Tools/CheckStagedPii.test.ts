@@ -25,9 +25,10 @@
  *
  * <p>An entry made for a value no scan reads as a token, under no key, or
  * under a stale one, is a valid digest that no scan matches, so the entry
- * cases pin that one is made only for a string of 3 or more characters and
- * only under the list's key, that the scan then blocks its value, and that a
- * refusal names neither the key nor the value.
+ * cases pin that one is made only for a string of 3 or more characters, not
+ * counting the spaces around it, and only under the list's key, that the scan
+ * then blocks its value, and that a refusal names neither the key nor the
+ * value.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -110,7 +111,7 @@ const REFUSAL_CASES: readonly IRefusalCase[] = [
   },
 ];
 
-/** A value no scan reads as a token, which `newEntry` must refuse. */
+/** A value `newEntry` must refuse: not a string, or under 3 characters once trimmed. */
 interface IUnlistableCase {
   readonly name: string;
   /** Typed `string` to reach the runtime check; some are deliberately not strings. */
