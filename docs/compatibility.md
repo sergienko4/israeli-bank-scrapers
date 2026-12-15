@@ -13,7 +13,7 @@ Raised from `>= 22.14.0` in 9.0.0. Enforced by the `engines` field, so npm warns
 
 ## Release notes
 
-### Unreleased - Warm-start account tags cost more to guess against
+### 10.1.2 - Warm-start account tags cost more to guess against
 
 **Impact:** Behavior
 
@@ -21,7 +21,7 @@ New keyed warm-start tokens derive their account-tag key with scrypt at N = 2^17
 
 **What to do:** Keep storing `persistentOtpToken` and passing it back unchanged. Allow about 128 MiB more memory per concurrent scrape. After a downgrade, expect one cold login, with its SMS code where the bank sends one.
 
-### Unreleased - The default forensic run root is random per process
+### 10.1.2 - The default forensic run root is random per process
 
 **Impact:** Behavior
 
@@ -29,7 +29,7 @@ With `FORENSIC_TRACE=true` and no `RUNS_ROOT`, run folders now go under `<os tmp
 
 **What to do:** Set `RUNS_ROOT` to keep traces in one place.
 
-### Unreleased - A scrape is capped at 100 accounts and 100,000 rows per walk
+### 10.1.2 - A scrape is capped at 100 accounts and 100,000 rows per walk
 
 **Impact:** Behavior
 
@@ -37,7 +37,7 @@ A scrape whose bank lists more than 100 accounts (cards, for a card issuer) now 
 
 **What to do:** None. If a scrape fails with `accounts cap 100 exceeded`, open an issue.
 
-### Unreleased - Auth rejections are retried at most once per scrape
+### 10.1.2 - Auth rejections are retried at most once per scrape
 
 **Impact:** Behavior
 
@@ -45,7 +45,7 @@ After a 401 or 403, a bank that signs its requests with a header refreshes the s
 
 **What to do:** None. If a scrape now fails on a 401 or 403, start a new scrape.
 
-### Unreleased - Credentials that are not strings are refused
+### 10.1.2 - Credentials that are not strings are refused
 
 **Impact:** Behavior
 
@@ -53,7 +53,7 @@ The public boundary now refuses a credential field whose value is not a string, 
 
 **What to do:** Pass each credential as a string or leave it out, and pass `otpCodeRetriever` as a function.
 
-### Unreleased - Shape callback throws and GraphQL errors omit the bank's text
+### 10.1.2 - Shape callback throws and GraphQL errors omit the bank's text
 
 **Impact:** Behavior
 
