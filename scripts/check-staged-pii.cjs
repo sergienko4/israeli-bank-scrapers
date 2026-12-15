@@ -106,9 +106,10 @@ function loadKey(env, keyFile = KEY_FILE) {
 }
 
 /**
- * What a run does with its key: 'scan', 'skip', 'missing' or 'mismatch'. A key
- * that is not a string is a 'mismatch' without being hashed, as hashing it
- * throws an error that echoes it.
+ * What a run does with its key: 'scan', 'skip', 'missing' or 'mismatch'. A
+ * falsy key is 'missing' if one is required, else 'skip'. Any other key that
+ * is not a string is a 'mismatch' without being hashed, as hashing it throws
+ * an error that echoes it.
  */
 function keyVerdict(key, keyCheck, required) {
   if (!key) return required ? 'missing' : 'skip';
