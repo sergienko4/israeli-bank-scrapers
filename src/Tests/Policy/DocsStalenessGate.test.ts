@@ -26,7 +26,7 @@
  * or a script that keeps the right lines behind an early exit. Changing any of
  * them on purpose means updating its pin here. The aggregator's step is also
  * run over `needs` contexts, as the pin alone cannot show what its filter
- * lets through.
+ * lets through; that run is skipped on Windows, which has no POSIX `bash`.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -36,6 +36,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parse } from 'yaml';
+
+import { canRunPosixBash } from '../Helpers/HostCapabilities.js';
 
 const THIS_FILE_PATH = fileURLToPath(import.meta.url);
 const THIS_DIR = dirname(THIS_FILE_PATH);
@@ -790,8 +792,10 @@ describe('Docs staleness gate', () => {
   });
 
   it.each(NEEDS_CASES)('[DSG-18] Validate $name', ({ results, status, says }) => {
-    const run = runAggregator(results);
-    expect(run.status).toBe(status);
-    expect(run.stdout).toContain(says);
+    if (canRunPosixBash(process.platform)) {
+      const run = runAggregator(results);
+      expect(run.status).toBe(status);
+      expect(run.stdout).toContain(says);
+    }
   });
 });

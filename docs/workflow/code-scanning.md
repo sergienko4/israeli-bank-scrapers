@@ -677,7 +677,8 @@ request, rather than skipping the scan.
 three steps whole, the checkout action to any full commit SHA, and pins the
 bot script's code and the `validate` aggregator step line for line, including
 the job-record check that excuses a bash 3.2 leg that never got a runner. It
-requires the workflow's strict `bash` shell with no job `defaults:` or step
+also runs that step over sample `needs` results, except on Windows, which has
+no POSIX `bash`. It requires the workflow's strict `bash` shell with no job `defaults:` or step
 `shell:` override, so a decoy step, an early `exit 0` or a lax shell cannot
 quietly turn the gate off. It fixes the job's own fields, which keeps it on a
 GitHub-hosted `ubuntu-latest` runner with no `container:` or `services:`. It
