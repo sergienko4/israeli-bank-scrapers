@@ -374,12 +374,13 @@ describe('check-staged-pii — new entry', () => {
   });
 
   it.each(UNLISTABLE_CASES)(
-    '[PII-17] makes no entry for $name, and the refusal carries no digit',
+    '[PII-17] makes no entry for $name, naming neither the key nor any digit',
     ({ value }) => {
       const refusal = withList(TEST_LIST, listFile =>
         refusalOf(() => newEntry(TEST_KEY, value, listFile)),
       );
       expect(refusal).toContain('the value must be a string of three or more characters');
+      expect(refusal).not.toContain(TEST_KEY);
       expect(refusal).not.toMatch(/\d/);
     },
   );
