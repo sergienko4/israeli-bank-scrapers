@@ -1,39 +1,37 @@
 name: Block Fork PRs
 
 # Policy: pull requests are accepted only from branches in this repository.
-# Cross-repository (fork) PRs are commented on and closed automatically.
 #
-# Why this is a workflow and not a repository setting: GitHub's "Allow
-# forking" toggle can only be changed on org-owned *private* repositories.
-# This repo is a public, user-owned repo, so the REST API rejects the
-# change (HTTP 422) and forking cannot be disabled at the platform level.
-# Closing on arrival is therefore the only enforcement point we control.
+# Repository settings enforce it first: only collaborators can open a pull
+# request (`pull_request_creation_policy: collaborators_only`), and an
+# outside contributor's fork-PR runs wait for a maintainer's approval
+# (`approval_policy: all_external_contributors`). Both are settings, not
+# code. This sweep is the backstop: any open PR from a fork is commented
+# on and closed.
 #
-# SECURITY — why `pull_request_target` is safe here:
-#   A fork PR running under `pull_request` gets a read-only token and so
-#   cannot close itself. `pull_request_target` runs in the context of the
-#   base branch with a writable token, which is what makes the close
-#   possible. The documented hazard of that trigger is executing untrusted
-#   head code with elevated permissions — this job never checks out, never
-#   installs, and never builds. It calls the GitHub API and nothing else.
-#   Untrusted PR fields are passed through `env:` rather than interpolated
-#   into the shell, so they cannot break out of the script.
+# SECURITY — why a schedule and not a PR event:
+#   GitHub restricts `pull_request_target` on public repositories by
+#   default, and a fork PR's `pull_request` run gets a read-only token that
+#   cannot close it. A scheduled run starts only from the default branch, so
+#   no outsider can trigger it. The job never checks out, installs, or
+#   builds PR code; it calls the GitHub API and nothing else. PR fields are
+#   untrusted, so they reach the shell only as quoted variable values.
 on:
-  # zizmor: ignore[dangerous-triggers] — no checkout of head code; see note above.
-  pull_request_target:
-    # `synchronize` is deliberately absent: the policy applies when a fork PR
-    # is opened or reopened, and must never close an already-open PR that a
-    # maintainer is mid-review on.
-    types: [opened, reopened]
+  schedule:
+    # Hourly, off the top of the hour, when GitHub's scheduler is busiest.
+    - cron: '17 * * * *'
+  workflow_dispatch:
 
 permissions: {}
 
+# A manual run during a scheduled one would comment twice on the same PR.
+concurrency:
+  group: no-fork-prs
+  cancel-in-progress: false
+
 jobs:
-  close-fork-pr:
-    name: Close PR from fork
-    # Same-repo PRs (including Dependabot and release-please, which push
-    # branches to this repo) never match and the job is skipped entirely.
-    if: github.event.pull_request.head.repo.full_name != github.repository
+  close-fork-prs:
+    name: Close PRs from forks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -43,17 +41,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -euo pipefail
 
-          # Untrusted values are referenced as shell variables, never
-          # interpolated into the script body by the expression engine.
-          printf '@%s\n\n' "$PR_AUTHOR" > body.md
-
-          cat >> body.md <<'EOF'
+          cat > policy.md <<'EOF'
           ## This repository does not accept pull requests from forks
 
           Thanks for taking the time to write this up — the policy is not a
@@ -80,8 +71,29 @@ jobs:
           an in-repository branch will pick up right where this left off.
           EOF
 
-          printf '\n_Automated by `.github/workflows/no-fork-prs.yml`. Head repository: `%s`._\n' \
-            "$HEAD_REPO" >> body.md
+          # One row per open fork PR. A missing author or fork comes back
+          # null or empty, and either becomes a placeholder: no field is
+          # ever empty, so the tab-split `read` cannot shift one into the
+          # next.
+          gh pr list --state open --limit 1000 \
+            --json number,isCrossRepository,author,headRepository \
+            --jq '.[] | select(.isCrossRepository)
+              | [.number,
+                 ((.author.login | select(. != "")) // "ghost"),
+                 ((.headRepository.nameWithOwner | select(. != "")) // "deleted fork")]
+              | @tsv' > forks.tsv
 
-          gh pr comment "$PR_NUMBER" --body-file body.md
-          gh pr close "$PR_NUMBER"
+          # Rows come in on fd 3, so a `gh` call cannot read the rest of them.
+          closed=0
+          while IFS=$'\t' read -r number author head_repo <&3; do
+            {
+              printf '@%s\n\n' "$author"
+              cat policy.md
+              printf '\n_Automated by `.github/workflows/no-fork-prs.yml`. Head repository: `%s`._\n' \
+                "$head_repo"
+            } > body.md
+            gh pr comment "$number" --body-file body.md
+            gh pr close "$number"
+            closed=$((closed + 1))
+          done 3< forks.tsv
+          echo "Closed ${closed} fork PR(s)."

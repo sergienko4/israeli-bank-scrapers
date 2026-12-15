@@ -148,13 +148,11 @@ value dynamically, so only the action line changes.
 ## Suppressing a zizmor finding
 
 Because the gate has no `--min-severity` floor, _every_ finding blocks. Silence
-one in the file it belongs to, with a reason, using the repository's existing
-convention:
+one in the file it belongs to, with a comment that names the audit and the
+reason:
 
 ```yaml
-on:
-  # zizmor: ignore[dangerous-triggers] — no checkout of head code; see note above.
-  pull_request_target:
+# zizmor: ignore[<audit-id>] — <why the finding does not apply here>.
 ```
 
 Prefer this over raising a global threshold: the exemption stays next to the

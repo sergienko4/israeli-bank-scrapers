@@ -23,7 +23,8 @@
  *          their runners are exactly the modelled set
  *   PCB-4  a push peaks at ≤ 18 runners, an open event at ≤ 19; `changes`
  *          and `Validate` take one runner each
- *   PCB-5  the two open-event jobs never run on the same PR
+ *   PCB-5  at most one open-event job runs on a PR: the open-event jobs and
+ *          their conditions are exactly the modelled set
  *   PCB-6  every workflow a PR push or edit starts cancels the run it
  *          supersedes, except the path-filtered zizmor scan
  *   PCB-7  after `Validate`, the E2E-real legs and the runs that may still be
@@ -102,7 +103,6 @@ const SIBLINGS = {
     runners: { analyze: 1 },
   },
   'dependabot-auto-merge.yml': { types: ['opened'], runners: { 'auto-merge': 1 } },
-  'no-fork-prs.yml': { types: ['opened', 'reopened'], runners: { 'close-fork-pr': 1 } },
   'pr-body-check.yml': {
     types: ['edited', 'opened', 'ready_for_review', 'reopened', 'synchronize'],
     runners: { 'body-check': 1 },
@@ -115,13 +115,12 @@ const SIBLINGS = {
 };
 
 /**
- * The open-event jobs and the conditions that keep them apart: Dependabot
- * opens its PRs from branches of this repo, and the fork job runs only for a
- * PR from another repo.
+ * The open-event jobs and their conditions. PCB-4 adds only the largest
+ * open-event sibling, which holds while at most one of these runs on a PR;
+ * a new one must be shown never to run beside the others.
  */
 const OPEN_EVENT_IFS = {
   'auto-merge': "github.event.pull_request.user.login == 'dependabot[bot]'",
-  'close-fork-pr': 'github.event.pull_request.head.repo.full_name != github.repository',
 };
 
 /**
@@ -672,7 +671,7 @@ describe('PushConcurrencyBound', () => {
     expect(pushPeak + openExtra).toBeLessThanOrEqual(PUSH_BOUND + 1);
   });
 
-  it('[PCB-5] never runs both open-event jobs on one PR', () => {
+  it('[PCB-5] runs at most one open-event job on a PR', () => {
     const conditions = openOnlyConditions();
     expect(conditions).toStrictEqual(OPEN_EVENT_IFS);
   });

@@ -66,13 +66,17 @@ and release together — covered in
 | **Docs staleness**            | n/a (`Docs staleness canary` step of the [`Static checks`](#static-checks) job in `pr.yml`) | A file listed in a docs page's `source-files:` front matter changed, but no page that lists it changed. Runs on every PR that `is-bot-pr.cjs` does not exempt: bot PRs and same-repository `dependabot/…` or `release-please--…` branches skip it — see [Code scanning](code-scanning.md)                              | `.github/scripts/ci/docs-staleness.sh`                                                                    |
 | **Compatibility versions**    | `compat:versions`                                                                           | An entry names a version with no `v<version>` tag and is not `unreleased`, the version release-please proposed in `package.json`, or an untagged version already on the base branch; or numeric entries are out of order. The release run also uses `--strict`, which rejects sentinel and newer-than-released entries | `scripts/check-compatibility-versions.mjs`                                                                |
 | **Links**                     | n/a (Lychee step in `pr.yml`)                                                               | A link in `README.md` or `docs/**/*.md` is broken; runs when a PR touches Markdown, and on every manual run                                                                                                                                                                                                            | [Link checking](#link-checking)                                                                           |
-| **Fork PRs**                  | n/a (server-side `gh`)                                                                      | A pull request opened from a fork is commented on and closed automatically — see [Pull requests come from this repository only](#pull-requests-come-from-this-repository-only)                                                                                                                                         | `.github/workflows/no-fork-prs.yml`                                                                       |
+| **Fork PRs**                  | n/a (hourly scheduled `gh` sweep)                                                           | An open pull request from a fork is commented on and closed by the hourly sweep — see [Pull requests come from this repository only](#pull-requests-come-from-this-repository-only)                                                                                                                                    | `.github/workflows/no-fork-prs.yml`                                                                       |
 
 ## Pull requests come from this repository only
 
-Pull requests are accepted **only from branches in this repository**. A PR
-opened from a fork is commented on and closed automatically by
-`.github/workflows/no-fork-prs.yml`.
+Pull requests are accepted **only from branches in this repository**. Two
+repository settings enforce it first: only collaborators can open a pull
+request (`pull_request_creation_policy: collaborators_only`), and an
+outside contributor's fork-PR runs wait for a maintainer's approval
+(`approval_policy: all_external_contributors`).
+`.github/workflows/no-fork-prs.yml` is the backstop: every hour it
+comments on and closes any open PR from a fork.
 
 The reason is that a fork PR cannot clear this matrix. GitHub passes no
 secret other than `GITHUB_TOKEN` to a cross-repository PR, so every gate
@@ -80,18 +84,20 @@ that needs one — the real-bank E2E matrices above all — is skipped or
 fails. A fork PR can therefore never produce the evidence this project
 merges on.
 `.github/scripts/ci/compute-gate-booleans.sh` already encodes that split as
-`trusted_event`; closing on arrival simply stops the dead end from being
-opened in the first place.
+`trusted_event`, so a fork PR is a dead end: the settings stop one being
+opened, and the sweep stops one staying open.
 
 Two notes on the mechanism:
 
-- It runs on `pull_request_target`, not `pull_request`. A fork PR running
-  under `pull_request` gets a read-only token and cannot close itself. The
-  job never checks out, installs, or builds the head commit — it calls the
-  GitHub API and nothing else — so the usual `pull_request_target` hazard of
-  running untrusted code with a writable token does not apply.
-- It fires on `opened` and `reopened` only. `synchronize` is deliberately
-  excluded so the policy can never close a PR a maintainer is mid-review on.
+- The sweep runs on a schedule, not on a PR event. GitHub restricts
+  `pull_request_target` on public repositories by default, and a fork PR
+  running under `pull_request` gets a read-only token and cannot close
+  itself. A scheduled run starts only from the default branch, so no
+  outsider can trigger it. The job never checks out, installs, or builds
+  PR code — it calls the GitHub API and nothing else.
+- It closes every open fork PR it finds. One stays open until the next
+  hourly run, which GitHub may start late under load; run the workflow by
+  hand to close it sooner.
 
 Contributors without write access should open an issue instead; the
 [Contributing overview](../contributing/index.md) says the same thing.
@@ -144,10 +150,8 @@ matrix leg or a PR-triggered workflow has to update it.
   Compliance and the Workflow Security Scan, one runner each. CodeQL runs one
   analysis job. GitHub adds 2 runs of its own: Copilot Code Review and GitHub
   Advanced Security's Code scanning AI findings. 9 + 4 + 2 = 15.
-- **Open events.** Dependabot Auto-Merge (`opened`) or Block Fork PRs
-  (`opened`, `reopened`) adds 1 job; Dependabot's PRs never come from a
-  fork, so both never run on one PR. `cache-cleanup.yml` runs only on
-  `closed`.
+- **Open events.** Dependabot Auto-Merge (`opened`) adds 1 job.
+  `cache-cleanup.yml` runs only on `closed`.
 - **After Validate.** Once `Validate` passes and a reviewer approves a
   group's gate and then
   [its legs](#real-bank-secrets-live-in-approval-environments), the legs
