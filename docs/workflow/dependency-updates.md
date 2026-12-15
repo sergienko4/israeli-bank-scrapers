@@ -23,6 +23,17 @@ group took.
 Every group that overlaps a later one also lists the overlap in the later
 group's `exclude-patterns`, so the split does not depend on group order.
 
+## Cooldown
+
+Every entry sets `cooldown: default-days: 7`, so a version update proposes
+only the newest release that is at least 7 days old (GitHub's default is 3).
+That gives a registry time to pull a compromised or broken release before it
+reaches a pull request. Security updates do not wait. zizmor's
+`dependabot-cooldown` audit fails `workflow-security.yml` on an entry with a
+missing or shorter cooldown, on every pull request that edits
+`.github/dependabot.yml` and on every merge
+([Code scanning](code-scanning.md#why-zizmor-decides)).
+
 ## npm groups
 
 | Group                     | Takes                                                                                                                   | Updates          | Why it is separate                                                                                              |
@@ -72,7 +83,9 @@ which:
 1. reads the `lint-tooling` patterns from `.github/dependabot.yml` and takes
    every devDependency they match;
 2. finds the newest stable release with the locked major of each one, as
-   Dependabot's minor and patch updates do;
+   Dependabot's minor and patch updates do, but with no
+   [cooldown](#cooldown), so it probes a release days before Dependabot can
+   propose it;
 3. installs those releases into `node_modules` without touching
    `package.json` or the lockfile (`npm install --no-save --ignore-scripts`),
    and checks with `npm ls` that each one is what got installed;
@@ -165,9 +178,9 @@ GitHub's **Update branch** button rather than `@dependabot rebase`.
 - **The approval.** `dependabot-auto-merge.yml` approves and enables
   auto-merge when a Dependabot pull request opens, but `main` requires a
   code owner's approval, and a rebase dismisses earlier approvals.
-- **Releases after the watch, and late runs.** A release published between
-  the watch at 03:17 UTC and Dependabot's run at 07:00 UTC is not probed
-  before the update opens, nor is anything on a day GitHub delays the watch
-  past 07:00 UTC or drops it.
+- **Releases the watch never saw.** The watch probes only the newest
+  release, once a day. A release replaced before the next run, or while
+  GitHub dropped the runs, is never probed, yet the cooldown can propose it
+  once it is 7 days old if its replacement is not.
 - **Majors.** `lint-tooling` takes minor and patch updates. A major arrives
   as a pull request of its own, and the watch does not probe it.

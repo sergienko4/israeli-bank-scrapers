@@ -1,4 +1,9 @@
 version: 2
+# Each entry's `cooldown` makes a version update propose only a release at
+# least 7 days old (GitHub's default is 3), which gives a registry time to
+# pull a compromised or broken release. Security updates do not wait.
+# zizmor's `dependabot-cooldown` audit in workflow-security.yml fails a
+# missing or shorter cooldown; see docs/workflow/dependency-updates.md.
 updates:
   - package-ecosystem: npm
     directory: /
@@ -10,6 +15,8 @@ updates:
       # scheduled run, so that order is best effort.
       time: '07:00'
       timezone: UTC
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     reviewers:
       - sergienko4
@@ -89,6 +96,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - ci
@@ -107,6 +116,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 2
     labels:
       - ci
@@ -130,6 +141,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - docs
@@ -175,6 +188,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 2
     labels:
       - ci

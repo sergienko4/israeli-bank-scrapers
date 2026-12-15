@@ -81,12 +81,12 @@ for the terms and commercial licensing details.
 
 ## Why zizmor decides
 
-|                  | zizmor                                                                | Scorecard                        |
-| ---------------- | --------------------------------------------------------------------- | -------------------------------- |
-| Scope            | purpose-built GitHub Actions auditor                                  | whole-project supply-chain score |
-| Runs             | PRs touching `.github/{workflows,actions,zizmor}/**`, and every merge | weekly cron + on demand          |
-| Blocking         | **yes** — `workflow-security.yml` fails on findings                   | no, SARIF only                   |
-| Understands `$/` | yes                                                                   | **no**                           |
+|                  | zizmor                                                                                            | Scorecard                        |
+| ---------------- | ------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Scope            | purpose-built GitHub Actions auditor                                                              | whole-project supply-chain score |
+| Runs             | PRs touching `.github/{workflows,actions,zizmor}/**` or `.github/dependabot.yml`, and every merge | weekly cron + on demand          |
+| Blocking         | **yes** — `workflow-security.yml` fails on findings                                               | no, SARIF only                   |
+| Understands `$/` | yes                                                                                               | **no**                           |
 
 `workflow-security.yml` installs zizmor from a hash-pinned lock and fails the
 job on findings.
@@ -121,6 +121,11 @@ it can merge, instead of first failing on main; it also sets `ci_scripts`, so
 the suite below runs too. To bump by hand, edit `requirements.in` and run
 `pip-compile --generate-hashes --output-file=requirements.txt requirements.in`
 inside `.github/zizmor/`.
+
+The scan also reads `.github/dependabot.yml`: zizmor's `dependabot-cooldown`
+audit flags an update entry whose cooldown is missing or under 7 days (see
+[Dependency updates](dependency-updates.md#cooldown)). The `pull_request`
+paths include the file, so a cooldown edit meets the audit before it merges.
 
 The `WSG-*` cases in `WorkflowSecurityGate.test.ts` pin all of this, because
 every part can be removed by a well-meaning edit without anything else going
