@@ -2,12 +2,20 @@
 # OpenSSF Scorecard hard-fail gate
 # ================================
 # Reads SCORECARD_THRESHOLD and REQUIREMENTS_FILE from env.
-# For every package in $REQUIREMENTS_FILE, looks up its GitHub
-# repository via the PyPI JSON API, queries the OSSF Scorecard API,
-# and fails the build (exit 1) if any score is below the threshold
-# UNLESS the package appears in the SCORECARD_ACCEPTED associative
-# array below. Each entry there MUST document the reason and the
-# last-reviewed date.
+# Every package in $REQUIREMENTS_FILE must have a reviewed GitHub
+# repository in SCORECARD_REPO below. The gate never asks PyPI for one:
+# a package's project links are whatever its uploader wrote, so they can
+# point at any well-scored repository. For each repository it reads the
+# OpenSSF Scorecard API and fails the build (exit 1) when:
+#   - a package has no reviewed repository;
+#   - the request fails, or its reply is not one result with a score
+#     from 0 to 10 dated within the last MAX_AGE_DAYS (the API can serve
+#     years-old results), unless the package is in SCORECARD_UNSCORED;
+#   - its score is below the threshold, unless the package is in
+#     SCORECARD_ACCEPTED;
+#   - the requirements file yields no package at all.
+# An exception excuses only its own kind of failure, and one that is no
+# longer needed raises a warning so it can be removed.
 #
 # `--list-packages` prints the parsed package names and exits without
 # network access; the docs-pin policy test uses it to prove the hash
@@ -22,10 +30,12 @@ set -euo pipefail
 
 THRESHOLD="${SCORECARD_THRESHOLD:-3.0}"
 REQ_FILE="${REQUIREMENTS_FILE:-requirements-docs.txt}"
+SCORECARD_API='https://api.scorecard.dev/projects/github.com'
+MAX_AGE_DAYS=365
 
 # Only requirement headers are packages. A generated hash lock puts
 # `    --hash=sha256:...` continuation lines under each header; those are
-# not package names and must never reach the PyPI lookup.
+# not package names and must never reach the Scorecard lookup.
 list_packages() {
   grep -E '^[A-Za-z0-9_.-]+[[:space:]]*([<>=!~]|$)' "$REQ_FILE" \
     | sed -E 's/[[:space:]]*([<>=!~].*)?$//' \
@@ -37,83 +47,139 @@ if [ "${1:-}" = "--list-packages" ]; then
   exit 0
 fi
 
-# Documented exceptions. Format: package name (lowercase) → rationale.
-# Adding an entry implies the reviewer accepted the score AND
-# documented why no maintained alternative exists. Refresh the
-# reviewed date when re-auditing.
-declare -A SCORECARD_ACCEPTED=(
-  ['ghp-import']='Mandatory transitive of mkdocs (mkdocs>=1.6 hard-requires ghp-import>=1.0). Used by `mkdocs gh-deploy` and indirectly by GitHub-Pages publishing. Last upstream release 2.1.0 in 2022-05-02; low Scorecard reflects maintenance cadence, not a security advisory. No maintained alternative exists (verified PyPI 2026-05-28). License: Apache-2.0.'
-  ['mkdocs-material-extensions']='Mandatory transitive of mkdocs-material (mkdocs-material 9.x hard-requires mkdocs-material-extensions>=1.3 per its requires_dist). Provides the SVG/twemoji emoji generators that pymdownx.emoji + mkdocs.yml reference. Maintained by the same author (facelessuser) as pymdown-extensions; low Scorecard reflects maintenance cadence on a small support package, not a security advisory. No maintained alternative exists (verified PyPI 2026-05-28). License: MIT.'
-  ['mkdocs-mermaid2-plugin']='De-facto standard mkdocs mermaid plugin (fralau/mkdocs-mermaid2-plugin); the docs site renders mermaid diagrams through it (mkdocs.yml plugins entry). Last upstream release 1.2.3 on 2025-10-17 and no newer version exists (verified PyPI 2026-08-19), so no higher-scoring release is available to pin. Score 2.9 (API 2026-08-17: Maintained=0, Code-Review=1) reflects single-maintainer cadence and missing signed releases, not a security advisory; no maintained alternative exists. License: MIT.'
-)
+# macOS runs bash 3.2, which has no `declare -A`.
+# shellcheck source=.github/scripts/ci/portable-map.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci/portable-map.sh"
 
-FAIL=0
-CHECKED=0
-SKIPPED=0
-ACCEPTED=0
+# Reviewed source repository of each package: lowercase name → GitHub's
+# canonical owner/repo. The API keys results by exact case, and another
+# spelling can return an old result. Check a new package's repository by
+# hand before adding it.
+SCORECARD_REPO=''
+map_put SCORECARD_REPO 'click' 'pallets/click'
+map_put SCORECARD_REPO 'jinja2' 'pallets/jinja'
+map_put SCORECARD_REPO 'markdown' 'Python-Markdown/markdown'
+map_put SCORECARD_REPO 'markupsafe' 'pallets/markupsafe'
+map_put SCORECARD_REPO 'pathspec' 'cpburnz/python-pathspec'
+map_put SCORECARD_REPO 'pygments' 'pygments/pygments'
+map_put SCORECARD_REPO 'pymdown-extensions' 'facelessuser/pymdown-extensions'
+map_put SCORECARD_REPO 'pyyaml' 'yaml/pyyaml'
+map_put SCORECARD_REPO 'tomli' 'hukkin/tomli'
+map_put SCORECARD_REPO 'zensical' 'zensical/zensical'
+map_put SCORECARD_REPO 'zensical-ui' 'zensical/ui'
 
-mapfile -t PKGS < <(list_packages)
+# Packages allowed to have no usable result. Format: lowercase name →
+# why, and the date it was last reviewed. Never excuses a low score.
+SCORECARD_UNSCORED=''
+map_put SCORECARD_UNSCORED 'click' \
+  'Reviewed 2026-12-15: the API stopped returning a result for pallets/click (404 under every spelling) hours after serving a 7.3 score. Remove this entry once a current score returns.'
+map_put SCORECARD_UNSCORED 'pathspec' \
+  'Reviewed 2026-12-15: the API has no result for cpburnz/python-pathspec (404). zensical requires it (pathspec>=1.0.4), so it cannot be replaced on its own.'
+map_put SCORECARD_UNSCORED 'zensical' \
+  'Reviewed 2026-12-15: the API has no result for zensical/zensical (404). It is the docs site engine; replacing it means replacing the docs toolchain.'
+map_put SCORECARD_UNSCORED 'zensical-ui' \
+  'Reviewed 2026-12-15: the API has no result for zensical/ui (404). zensical pins it (zensical-ui==0.0.42), so it cannot be replaced on its own.'
 
-for raw_pkg in "${PKGS[@]}"; do
-  pkg="${raw_pkg,,}"  # lowercase for the ACCEPTED key + Scorecard URL casing
-  [ -z "$pkg" ] && continue
-  CHECKED=$((CHECKED + 1))
+# Packages allowed to score below the threshold. Format: lowercase name →
+# why no maintained alternative exists, and the date it was last
+# reviewed. Needs explicit reviewer sign-off. Never excuses a missing or
+# stale result.
+SCORECARD_ACCEPTED=''
 
-  # 1. Resolve PyPI metadata → GitHub repo URL.
-  pypi_json=$(curl -fsS --max-time 30 "https://pypi.org/pypi/${raw_pkg}/json" 2>/dev/null || echo '{}')
-  repo_url=$(printf '%s' "$pypi_json" | jq -r '
-    [
-      (.info.project_urls // {}) | to_entries[]? | .value,
-      .info.home_page // ""
-    ]
-    | map(select(test("^https?://github\\.com/[^/]+/[^/]+"; "i")))
-    | first // empty
-  ')
+checked=0
+ok=0
+excused=0
+failed=0
 
-  if [ -z "$repo_url" ]; then
-    echo "::warning::No GitHub repo found in PyPI metadata for '${raw_pkg}' — skipping Scorecard check"
-    SKIPPED=$((SKIPPED + 1))
-    continue
-  fi
+fail() {
+  echo "::error::$1"
+  failed=$((failed + 1))
+}
 
-  # 2. Extract owner/repo, strip trailing .git/ and any path segments.
-  owner_repo=$(printf '%s' "$repo_url" | sed -E 's|^https?://github\.com/||; s|/.*$||; s|/$||')
-  owner_repo_full=$(printf '%s' "$repo_url" | sed -E 's|^https?://github\.com/||; s|\.git/?$||; s|#.*$||' | awk -F/ '{print $1"/"$2}')
+excuse() {
+  echo "::notice::$1"
+  excused=$((excused + 1))
+}
 
-  if [ -z "$owner_repo_full" ] || ! [[ "$owner_repo_full" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-    echo "::warning::Could not parse owner/repo from '${repo_url}' for '${raw_pkg}' — skipping"
-    SKIPPED=$((SKIPPED + 1))
-    continue
-  fi
+# usable_score <owner/repo>
+# Prints the score when the request succeeds and its reply is one result
+# with a score from 0 to 10 (Scorecard reports -1 when no check is
+# conclusive), dated neither in the future nor more than MAX_AGE_DAYS
+# ago. Prints nothing for anything else.
+usable_score() {
+  local reply
+  reply=$(curl -fsS --max-time 30 "${SCORECARD_API}/$1" 2>/dev/null) || return 0
+  printf '%s' "$reply" \
+    | jq -rs --argjson max "$MAX_AGE_DAYS" '
+        select(length == 1) | .[0]
+        | select((.score | type) == "number" and .score >= 0 and .score <= 10)
+        | select((.date | type) == "string")
+        | ((now - (.date[0:10] + "T00:00:00Z" | fromdateiso8601)) / 86400) as $age
+        | select($age >= 0 and $age <= $max)
+        | .score' 2>/dev/null \
+    || true
+}
 
-  # 3. Query Scorecard API. 404 = not yet scanned.
-  score_json=$(curl -fsS --max-time 30 "https://api.securityscorecards.dev/projects/github.com/${owner_repo_full}" 2>/dev/null || echo '{}')
-  score=$(printf '%s' "$score_json" | jq -r '.score // empty')
-
-  if [ -z "$score" ]; then
-    echo "::notice::No Scorecard entry for '${raw_pkg}' (github.com/${owner_repo_full}) — uncovered repo"
-    SKIPPED=$((SKIPPED + 1))
-    continue
-  fi
-
-  # 4. Compare score to threshold.
-  if awk -v s="$score" -v t="$THRESHOLD" 'BEGIN { exit !(s < t) }'; then
-    if [ -n "${SCORECARD_ACCEPTED[$pkg]+_}" ]; then
-      echo "::notice::ACCEPTED '${raw_pkg}' score=${score} (threshold=${THRESHOLD}). Reason: ${SCORECARD_ACCEPTED[$pkg]}"
-      ACCEPTED=$((ACCEPTED + 1))
-    else
-      echo "::error::Package '${raw_pkg}' has OpenSSF Scorecard ${score} < ${THRESHOLD} (github.com/${owner_repo_full}). Add an explicit entry to SCORECARD_ACCEPTED in scorecard-hardfail.sh with a documented rationale, or find a higher-scoring alternative."
-      FAIL=1
-    fi
+# check_unscored <package> <owner/repo>
+check_unscored() {
+  if map_has SCORECARD_UNSCORED "$1"; then
+    excuse "UNSCORED '$1' (github.com/$2) has no usable Scorecard result. Reason: $(map_get SCORECARD_UNSCORED "$1")"
   else
-    echo "  ok: ${raw_pkg} score=${score} (>= ${THRESHOLD})"
+    fail "Package '$1' (github.com/$2) has no usable OpenSSF Scorecard result: a failed request, no result, no score from 0 to 10, or a date outside the last ${MAX_AGE_DAYS} days. Find a scored alternative, or add an entry to SCORECARD_UNSCORED in scorecard-hardfail.sh with a documented rationale."
   fi
-done
+}
+
+# check_score <package> <owner/repo> <score>
+check_score() {
+  if awk -v s="$3" -v t="$THRESHOLD" 'BEGIN { exit !(s < t) }'; then
+    if map_has SCORECARD_ACCEPTED "$1"; then
+      excuse "ACCEPTED '$1' score=$3 (threshold=${THRESHOLD}). Reason: $(map_get SCORECARD_ACCEPTED "$1")"
+    else
+      fail "Package '$1' has OpenSSF Scorecard $3 < ${THRESHOLD} (github.com/$2). Add an entry to SCORECARD_ACCEPTED in scorecard-hardfail.sh with a documented rationale, or find a higher-scoring alternative."
+    fi
+    return 0
+  fi
+  if map_has SCORECARD_ACCEPTED "$1"; then
+    echo "::warning::'$1' scores $3 and no longer needs its SCORECARD_ACCEPTED entry; remove it."
+  fi
+  echo "  ok: $1 score=$3 (>= ${THRESHOLD})"
+  ok=$((ok + 1))
+}
+
+# check_package <package>
+check_package() {
+  local repo score
+  repo="$(map_get SCORECARD_REPO "$1")"
+  if [ -z "$repo" ]; then
+    fail "Package '$1' has no reviewed repository. Check its source repository by hand and add it to SCORECARD_REPO in scorecard-hardfail.sh."
+    return 0
+  fi
+  score="$(usable_score "$repo")"
+  if [ -z "$score" ]; then
+    check_unscored "$1" "$repo"
+    return 0
+  fi
+  if map_has SCORECARD_UNSCORED "$1"; then
+    echo "::warning::'$1' has a usable Scorecard result and no longer needs its SCORECARD_UNSCORED entry; remove it."
+  fi
+  check_score "$1" "$repo" "$score"
+}
+
+while IFS= read -r raw_pkg <&3; do
+  pkg="$(printf '%s' "$raw_pkg" | tr '[:upper:]' '[:lower:]')"
+  [ -n "$pkg" ] || continue
+  checked=$((checked + 1))
+  check_package "$pkg"
+done 3< <(list_packages)
 
 echo ""
-echo "Summary: checked=${CHECKED} ok=$((CHECKED - SKIPPED - ACCEPTED - FAIL)) accepted=${ACCEPTED} skipped=${SKIPPED} failed=${FAIL}"
+echo "Summary: checked=${checked} ok=${ok} excused=${excused} failed=${failed}"
 
-if [ "$FAIL" -gt 0 ]; then
+if [ "$checked" -eq 0 ]; then
+  echo "::error::No package was read from ${REQ_FILE}, so nothing was checked."
+  exit 1
+fi
+if [ "$failed" -gt 0 ]; then
   echo "::error::Scorecard hard-fail gate FAILED. See entries above."
   exit 1
 fi
