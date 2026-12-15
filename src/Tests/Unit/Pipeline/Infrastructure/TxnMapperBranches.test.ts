@@ -82,8 +82,13 @@ describe('TxnMapper — branch completion', () => {
     ['$', 'USD'],
     ['€', 'EUR'],
     ['£', 'GBP'],
+    ['¥', 'JPY'],
+    ['₩', 'KRW'],
     ['USD', 'USD'],
     ['C$', 'C$'],
+    ['lei', 'lei'],
+    ['FCFA', 'FCFA'],
+    ['constructor', 'constructor'],
   ];
 
   it.each(currencyRows)('normalizeCurrency maps %s to %s', (symbol, expected) => {
@@ -92,8 +97,10 @@ describe('TxnMapper — branch completion', () => {
       amount: -50,
       description: 'x',
       currency: symbol,
+      debCrdCurrencySymbol: symbol,
     };
     const txn = mapOne(raw);
     expect(txn.originalCurrency).toBe(expected);
+    expect(txn.chargedCurrency).toBe(expected);
   });
 });

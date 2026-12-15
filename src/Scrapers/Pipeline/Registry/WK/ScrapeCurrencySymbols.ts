@@ -2,11 +2,12 @@
  * Currency symbol to ISO-4217 code table that `normalizeCurrency` reads.
  *
  * <p>Built from the active ISO-4217 list and four cross-checked symbol
- * lists. A symbol that several currencies use (`Br`, `Bs.`, `Fr`, `K`, `L`,
- * `P`, `Rs`, `Sh`, `T`, `kr`, `ƒ`, `₨`, `﷼`, `C$`) is deliberately left out,
- * so it passes through unchanged instead of being guessed. Where one
- * currency is the common reading, it owns the bare symbol: `$` USD,
- * `£` GBP, `¥` JPY, `₩` KRW.
+ * lists. A symbol that several currencies use, with or without a trailing
+ * dot (for example `Br`, `Bs`, `Fr`, `K`, `kr`, `lei`, `FCFA`, `Rs`,
+ * `C$`), is deliberately left out, so it passes through unchanged instead
+ * of being guessed. Where one currency is the common reading, it owns the
+ * symbol: `$` USD, `£` GBP, `¥` JPY, `₩` KRW, and `₡` CRC, because El
+ * Salvador has used the US dollar instead of its colón since 2001.
  *
  * <p>Sources:
  * https://en.wikipedia.org/wiki/ISO_4217#Active_codes_(list_one),
@@ -26,12 +27,9 @@ const CURRENCY_SYMBOLS = {
   BAM: ['KM'],
   BDT: ['৳'],
   BHD: ['.د.ب', 'BD'],
-  BOB: ['Bs'],
   BRL: ['R$'],
   BTN: ['Nu', 'Nu.'],
-  BYN: ['р'],
   CAD: ['CA$'],
-  CHF: ['Fr.'],
   CNY: ['CN¥'],
   CRC: ['₡'],
   CZK: ['Kč'],
@@ -56,7 +54,7 @@ const CURRENCY_SYMBOLS = {
   JOD: ['JD', 'د.ا'],
   JPY: ['¥'],
   KES: ['KSh'],
-  KGS: ['с', '⃀'],
+  KGS: ['⃀'],
   KHR: ['៛'],
   KMF: ['CF'],
   KRW: ['₩'],
@@ -87,16 +85,14 @@ const CURRENCY_SYMBOLS = {
   PLN: ['zł'],
   PYG: ['₲'],
   QAR: ['QR', 'ر.ق'],
-  RON: ['lei'],
   RSD: ['din', 'дин.'],
   RUB: ['₽'],
   RWF: ['RF'],
-  SAR: ['SR'],
-  SDG: ['LS', 'ج.س.'],
+  SDG: ['ج.س.'],
   SLE: ['Le'],
   STN: ['Db'],
   THB: ['฿'],
-  TJS: ['SM', 'с.'],
+  TJS: ['SM'],
   TMT: ['m.'],
   TND: ['د.ت'],
   TOP: ['T$'],
@@ -107,11 +103,9 @@ const CURRENCY_SYMBOLS = {
   UZS: ['Sʻ', 'soʻm'],
   VND: ['₫'],
   VUV: ['Vt'],
-  XAF: ['FCFA'],
   XCD: ['EC$'],
   XCG: ['Cg.'],
-  XOF: ['F\u202FCFA'],
-  XPF: ['CFPF', '₣'],
+  XPF: ['CFPF'],
   ZAR: ['R'],
   ZMW: ['ZK'],
 } satisfies Record<string, string[]>;

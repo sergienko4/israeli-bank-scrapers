@@ -37,11 +37,10 @@ function toSymbolPairs(entry: readonly [string, readonly string[]]): SymbolPair[
   return symbols.map((symbol): SymbolPair => [symbol, code]);
 }
 
-/** Every WK currency symbol paired with its ISO-4217 code. */
-const SYMBOL_PAIRS = Object.entries(CURRENCY_SYMBOLS).flatMap(toSymbolPairs);
-
 /** Currency symbol → ISO-4217 code, built once from the WK table. */
-const SYMBOL_TO_ISO: ReadonlyMap<string, string> = new Map(SYMBOL_PAIRS);
+const SYMBOL_TO_ISO: ReadonlyMap<string, string> = new Map(
+  Object.entries(CURRENCY_SYMBOLS).flatMap(toSymbolPairs),
+);
 
 /** One `[key, value]` pair of a raw record. */
 type RecordEntry = readonly [string, unknown];
