@@ -84,17 +84,21 @@ export function keyVerdict(key: string, keyCheck: string, required: boolean): Ke
 /**
  * A value's new list entry, made only under the key the list was made with.
  *
- * An entry made under no key, or under another key, is a valid digest that
- * no scan matches, so the key must first match the list's key-check line.
+ * Hashing a non-string throws an error that echoes it, and an entry made for
+ * a value shorter than any token once the spaces around it are dropped, under
+ * no key, or under another key, is a valid digest that no scan matches. So
+ * the value is checked first, before anything is read or hashed, and the key
+ * must then match the list's key-check line.
  *
  * @param key - The loaded key, or `''`.
- * @param value - The value to list.
+ * @param value - The value to list: a string of 3 or more characters, not
+ *   counting the spaces around it, as no scanned token is shorter.
  * @param listFile - The list the key must match; defaults to the committed
  *   one.
  * @returns The entry's digest.
- * @throws When the list cannot be read, or the key is missing or does not
- *   match the key-check line; the message names neither the key nor the
- *   value.
+ * @throws When the value is not such a string, the list cannot be read, or
+ *   the key is missing or does not match the key-check line; the message
+ *   names neither the key nor the value.
  */
 export function newEntry(key: string, value: string, listFile?: string): string;
 

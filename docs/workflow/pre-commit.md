@@ -101,7 +101,7 @@ The summary at the end names every failing gate. Detail logs are written to
 - It reads `git diff`, as `plan-refs` does, with each output setting a user can change pinned, so no local colour, external diff, textconv driver, prefix or path quoting can hide an added line or misname its file. Like `plan-refs`, it takes a `+++ b/` line for a file name only in a file's header, so an added line that opens with `++` is still scanned.
 - A list line it cannot read, a list with no digest, or one without exactly one `key-check:` line fails the gate rather than shrinking the list.
 - The key comes from `PII_DENYLIST_KEY` or `~/.config/israeli-bank-scrapers/pii-denylist.key`. With neither, the hook prints a ⚠️ line and skips the gate rather than reporting a pass. A key that does not match the list's `key-check:` line fails the gate.
-- A value is added with the recipe in the list's header. Its `newEntry` refuses a missing key, or one that does not match the `key-check:` line, because an entry made under it would never match.
+- A value is added with the recipe in the list's header. Its `newEntry` refuses a missing key, or one that does not match the `key-check:` line, because an entry made under it would never match. It refuses, before hashing, a value that is not a string of 3 or more characters, not counting the spaces around it: no scanned token is shorter, and hashing a non-string throws an error that echoes the value.
 - In CI the `PII denylist scan` job runs the same script over the pull request's additions, with the key from the `pii-denylist` environment. A missing key fails it on a pull request from this repository; a Dependabot pull request gets no secret, so there it warns and skips.
 
 ## Skipping the hook (don't)

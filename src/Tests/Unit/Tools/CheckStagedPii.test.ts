@@ -23,10 +23,11 @@
  * <p>An added line can itself open with `++`, so a detection case pins that
  * such a line is scanned as content and never taken for a file's header.
  *
- * <p>An entry made under no key, or under a stale one, is a valid digest that
- * no scan matches, so the entry cases pin that one is made only under the
- * list's key, that the scan then blocks its value, and that a refusal names
- * neither the key nor the value.
+ * <p>An entry made for a value no scan reads as a token, under no key, or
+ * under a stale one, is a valid digest that no scan matches, so the entry
+ * cases pin that one is made only for a string of 3 or more characters and
+ * only under the list's key, that the scan then blocks its value, and that a
+ * refusal names neither the key nor the value.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -107,6 +108,22 @@ const REFUSAL_CASES: readonly IRefusalCase[] = [
     lines: [FAKE_DIGEST],
     reason: 'needs a digest, a single key-check line',
   },
+];
+
+/** A value no scan reads as a token, which `newEntry` must refuse. */
+interface IUnlistableCase {
+  readonly name: string;
+  /** Typed `string` to reach the runtime check; some are deliberately not strings. */
+  readonly value: string;
+}
+
+const UNLISTABLE_CASES: readonly IUnlistableCase[] = [
+  { name: 'a number', value: 123456789 as unknown as string },
+  { name: 'null', value: null as unknown as string },
+  { name: 'an empty string', value: '' },
+  { name: 'only spaces', value: '   ' },
+  { name: 'two characters', value: '12' },
+  { name: 'two characters inside spaces', value: ' 12 ' },
 ];
 
 /** A key and a list's key-check line, and what a run does with them. */
@@ -343,5 +360,25 @@ describe('check-staged-pii — new entry', () => {
     const diff = oneLineDiff('src/e.test.ts', `const card = '${FAKE_NEW_VALUE}';`);
     const offending = findOffendingFiles(isListed, diff);
     expect(offending).toEqual(['src/e.test.ts']);
+  });
+
+  it.each(UNLISTABLE_CASES)(
+    '[PII-17] makes no entry for $name, and the refusal carries no digit',
+    ({ value }) => {
+      const refusal = withList(TEST_LIST, listFile =>
+        refusalOf(() => newEntry(TEST_KEY, value, listFile)),
+      );
+      expect(refusal).toContain('the value must be a string of three or more characters');
+      expect(refusal).not.toMatch(/\d/);
+    },
+  );
+
+  it('[PII-18] lists a value of three characters, spaces around it or not, as before', () => {
+    const values = ['123', ' 123 '];
+    const entries = values.map(value =>
+      withList(TEST_LIST, listFile => newEntry(TEST_KEY, value, listFile)),
+    );
+    const digests = values.map(value => listedDigest(TEST_KEY, value));
+    expect(entries).toEqual(digests);
   });
 });
