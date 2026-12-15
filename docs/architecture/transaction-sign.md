@@ -124,7 +124,7 @@ an overlapping registration would silently shadow the row after it.
 
 `TransactionSignDocumented.test.ts` reads the conventions out of the source
 declaration and fails while any of them is missing from the table above, and
-the [docs staleness gate](../workflow/docs-coverage.md) fails if the module is
+the [docs staleness gate](../workflow/ci.md) fails if the module is
 edited without this page being updated.
 
 Behaviour is proven by `TxnMapperDirectionCode.test.ts`, which maps every

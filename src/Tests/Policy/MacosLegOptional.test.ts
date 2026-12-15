@@ -4,22 +4,25 @@
  * <p>macOS runners are scarce. The leg can wait in the queue until GitHub
  * gives up, and `needs` then reports it `abandoned` or `cancelled` though no
  * runner ever picked it up. `Validate` excuses exactly that, and only once
- * this attempt's job record confirms it; a leg that ran must pass. The rows
- * run the committed step under the workflow's own shell, against a `gh` stub
- * that serves the job list.
+ * the run's job records confirm it; a leg that ran must pass, in any attempt.
+ * The rows run the committed step under the workflow's own shell, against a
+ * `gh` stub that serves the job list.
  *
  * Rules:
  *   MLO-1  `success` and `skipped` pass and `failure` fails without reading
  *          the job list; a `needs` context without the leg reads as skipped
- *   MLO-2  any other result passes, with a warning, only when the job list
- *          holds one record of the leg with no runner and no steps; any sign
- *          that it ran, a missing or repeated record, or a list that cannot
+ *   MLO-2  any other result passes, with a warning, only when this attempt
+ *          holds one record of the leg, ended `cancelled` with no runner and
+ *          no steps, and every attempt that gave the leg a runner shows that
+ *          it passed; any sign that it ran now, a record that did not end
+ *          `cancelled`, a missing or repeated record, or a list that cannot
  *          be read in full fails
  *   MLO-3  the excuse covers the leg alone: another job that reports any
- *          result but `success` or `skipped` still fails, and is the only
- *          one named
- *   MLO-4  the step reads this attempt's jobs, names the leg as the workflow
- *          does, and the job may read Actions data but write nothing
+ *          result but `success` or `skipped` still fails, and the failure
+ *          line names it, beside the leg when the leg is not excused
+ *   MLO-4  the step reads every attempt's jobs, names the leg as the
+ *          workflow does, `Validate` needs the leg, and the job may read
+ *          Actions data but write nothing
  */
 
 import { spawnSync } from 'node:child_process';
@@ -42,14 +45,21 @@ const LEG_KEY = 'portability-macos';
 const VALIDATE_KEY = 'validate';
 const OTHER_KEY = 'unit-tests';
 
-/** The run the step is told it belongs to. */
-const RUN_ENV = { GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '3' };
+/** The attempt the step runs in; an earlier one is `ATTEMPT - 1`. */
+const ATTEMPT = 3;
 
-/** This attempt's job list, every page of it, for {@link RUN_ENV}. */
+/** The run the step is told it belongs to. */
+const RUN_ENV = {
+  GITHUB_REPOSITORY: 'owner/repo',
+  GITHUB_RUN_ID: '42',
+  GITHUB_RUN_ATTEMPT: String(ATTEMPT),
+};
+
+/** The run's job list, every attempt and every page of it, for {@link RUN_ENV}. */
 const JOBS_CALL = [
   'api',
   '--paginate',
-  'repos/owner/repo/actions/runs/42/attempts/3/jobs?per_page=100',
+  'repos/owner/repo/actions/runs/42/jobs?filter=all&per_page=100',
 ];
 
 /**
@@ -81,7 +91,12 @@ interface IRunnerFields {
 /** One job as the jobs API lists it, reduced to the fields the step reads. */
 interface IJobRecord extends IRunnerFields {
   readonly name: string;
+  readonly run_attempt: number;
+  readonly conclusion: string | null;
 }
+
+/** A record's fields but its name. */
+type RecordFields = Omit<IJobRecord, 'name'>;
 
 /** One page of the jobs API's answer. */
 interface IJobsPage {
@@ -90,19 +105,49 @@ interface IJobsPage {
 
 /** A kind of record a page can hold. */
 type RecordKind =
-  'idle' | 'idleNull' | 'ran' | 'runnerIdOnly' | 'runnerNameOnly' | 'stepsOnly' | 'other';
+  | 'idle'
+  | 'idleNull'
+  | 'ran'
+  | 'runnerIdOnly'
+  | 'runnerNameOnly'
+  | 'stepsOnly'
+  | 'queued'
+  | 'timedOut'
+  | 'idleBefore'
+  | 'passedBefore'
+  | 'failedBefore'
+  | 'cancelledBefore'
+  | 'other';
 
 const SET_UP_STEP = { name: 'Set up job' };
+const NO_RUNNER: IRunnerFields = { runner_id: 0, runner_name: '', steps: [] };
+const A_RUNNER: IRunnerFields = { runner_id: 7, runner_name: 'Runner 7', steps: [SET_UP_STEP] };
 
-/** Each record kind's runner fields. */
-const RUNNER_FIELDS: Readonly<Record<RecordKind, IRunnerFields>> = {
-  idle: { runner_id: 0, runner_name: '', steps: [] },
-  idleNull: { runner_id: null, runner_name: null, steps: [] },
-  ran: { runner_id: 7, runner_name: 'Runner 7', steps: [SET_UP_STEP] },
-  runnerIdOnly: { runner_id: 7, runner_name: '', steps: [] },
-  runnerNameOnly: { runner_id: 0, runner_name: 'Runner 7', steps: [] },
-  stepsOnly: { runner_id: 0, runner_name: '', steps: [SET_UP_STEP] },
-  other: { runner_id: 9, runner_name: 'Runner 9', steps: [SET_UP_STEP] },
+/** This attempt, and the conclusion of a leg that GitHub gave up on. */
+const CANCELLED_NOW = { run_attempt: ATTEMPT, conclusion: 'cancelled' };
+const BEFORE = ATTEMPT - 1;
+
+/** Each record kind's fields. */
+const RECORD_FIELDS: Readonly<Record<RecordKind, RecordFields>> = {
+  idle: { ...NO_RUNNER, ...CANCELLED_NOW },
+  idleNull: { runner_id: null, runner_name: null, steps: [], ...CANCELLED_NOW },
+  ran: { ...A_RUNNER, ...CANCELLED_NOW },
+  runnerIdOnly: { ...NO_RUNNER, runner_id: 7, ...CANCELLED_NOW },
+  runnerNameOnly: { ...NO_RUNNER, runner_name: 'Runner 7', ...CANCELLED_NOW },
+  stepsOnly: { ...NO_RUNNER, steps: [SET_UP_STEP], ...CANCELLED_NOW },
+  queued: { ...NO_RUNNER, run_attempt: ATTEMPT, conclusion: null },
+  timedOut: { ...NO_RUNNER, run_attempt: ATTEMPT, conclusion: 'timed_out' },
+  idleBefore: { ...NO_RUNNER, run_attempt: BEFORE, conclusion: 'cancelled' },
+  passedBefore: { ...A_RUNNER, run_attempt: BEFORE, conclusion: 'success' },
+  failedBefore: { ...A_RUNNER, run_attempt: BEFORE, conclusion: 'failure' },
+  cancelledBefore: { ...A_RUNNER, run_attempt: BEFORE, conclusion: 'cancelled' },
+  other: {
+    runner_id: 9,
+    runner_name: 'Runner 9',
+    steps: [SET_UP_STEP],
+    run_attempt: ATTEMPT,
+    conclusion: null,
+  },
 };
 
 /** The job an `other` record names: one that ran beside the leg. */
@@ -227,9 +272,51 @@ const MLO2_ROWS: readonly IScenario[] = [
     expected: REFUSED,
   },
   {
-    label: 'two records of the leg fail',
+    label: 'two records of the leg in this attempt fail',
     results: { [LEG_KEY]: 'abandoned' },
     served: [['idle'], ['idle']],
+    expected: REFUSED,
+  },
+  {
+    label: 'a record that has not ended fails',
+    results: { [LEG_KEY]: 'cancelled' },
+    served: [['queued']],
+    expected: REFUSED,
+  },
+  {
+    label: 'a record that ended other than cancelled fails',
+    results: { [LEG_KEY]: 'cancelled' },
+    served: [['timedOut']],
+    expected: REFUSED,
+  },
+  {
+    label: 'no runner in an earlier attempt either passes with a warning',
+    results: { [LEG_KEY]: 'cancelled' },
+    served: [['idleBefore'], ['idle']],
+    expected: EXCUSED,
+  },
+  {
+    label: 'a pass in an earlier attempt passes with a warning',
+    results: { [LEG_KEY]: 'cancelled' },
+    served: [['passedBefore', 'idle']],
+    expected: EXCUSED,
+  },
+  {
+    label: 'a failure in an earlier attempt fails',
+    results: { [LEG_KEY]: 'cancelled' },
+    served: [['failedBefore', 'idle']],
+    expected: REFUSED,
+  },
+  {
+    label: 'a timeout or cancel in an earlier attempt, after a runner took it, fails',
+    results: { [LEG_KEY]: 'cancelled' },
+    served: [['cancelledBefore', 'idle']],
+    expected: REFUSED,
+  },
+  {
+    label: 'records of earlier attempts alone fail',
+    results: { [LEG_KEY]: 'cancelled' },
+    served: [['idleBefore']],
     expected: REFUSED,
   },
   {
@@ -246,24 +333,49 @@ const MLO2_ROWS: readonly IScenario[] = [
   },
 ];
 
-const MLO3_ROWS: readonly IScenario[] = [
+/** An MLO-3 row: also the jobs the failure line names, as the step joins them. */
+interface INamingScenario extends IScenario {
+  readonly named: string;
+}
+
+/** Another failed job, beside a leg that no record excuses. */
+const LEG_AND_OTHER = `${LEG_KEY},${OTHER_KEY}`;
+
+const MLO3_ROWS: readonly INamingScenario[] = [
   {
-    label: 'excusing an abandoned leg still fails a failed job',
+    label: 'excusing an abandoned leg still fails a failed job, named alone',
     results: { [LEG_KEY]: 'abandoned', [OTHER_KEY]: 'failure', changes: 'success' },
     served: IDLE_PAGES,
     expected: EXCUSED_YET_FAILED,
+    named: OTHER_KEY,
   },
   {
-    label: 'excusing a cancelled leg still fails a cancelled job',
+    label: 'excusing a cancelled leg still fails a cancelled job, named alone',
     results: { [LEG_KEY]: 'cancelled', [OTHER_KEY]: 'cancelled', changes: 'success' },
     served: IDLE_PAGES,
     expected: EXCUSED_YET_FAILED,
+    named: OTHER_KEY,
   },
   {
-    label: 'excusing an abandoned leg still fails an abandoned job',
+    label: 'excusing an abandoned leg still fails an abandoned job, named alone',
     results: { [LEG_KEY]: 'abandoned', [OTHER_KEY]: 'abandoned', changes: 'success' },
     served: IDLE_PAGES,
     expected: EXCUSED_YET_FAILED,
+    named: OTHER_KEY,
+  },
+  {
+    label: 'a leg that ran is named beside a failed job',
+    results: { [LEG_KEY]: 'cancelled', [OTHER_KEY]: 'failure', changes: 'success' },
+    served: [['ran']],
+    expected: REFUSED,
+    named: LEG_AND_OTHER,
+  },
+  {
+    label: 'a leg whose job list cannot be read is named beside a failed job',
+    results: { [LEG_KEY]: 'cancelled', [OTHER_KEY]: 'failure', changes: 'success' },
+    served: UNREADABLE,
+    expected: REFUSED,
+    named: LEG_AND_OTHER,
   },
 ];
 
@@ -276,6 +388,7 @@ interface IWorkflowDoc {
 /** Job fields this suite reads. */
 interface IJobDoc {
   readonly name?: string;
+  readonly needs?: readonly string[] | string;
   readonly permissions?: Readonly<Record<string, string>>;
   readonly steps?: readonly IStepDoc[];
 }
@@ -347,7 +460,7 @@ function needsJson(results: Readonly<Record<string, string>>): string {
  */
 function recordOf(kind: RecordKind, name: string): IJobRecord {
   const jobName = kind === 'other' ? OTHER_JOB : name;
-  return { name: jobName, ...RUNNER_FIELDS[kind] };
+  return { name: jobName, ...RECORD_FIELDS[kind] };
 }
 
 /**
@@ -503,21 +616,27 @@ describe('MacosLegOptional', () => {
     }
   });
 
-  it.each(MLO3_ROWS)('[MLO-3] $label, named alone', scenario => {
+  it.each(MLO3_ROWS)('[MLO-3] $label', scenario => {
     if (canRunPosixBash(process.platform)) {
       const run = runStep(scenario);
       const outcome = outcomeOf(run);
       const failed = namedFailures(run.stdout);
       expect(outcome).toEqual(scenario.expected);
-      expect(failed).toBe(OTHER_KEY);
+      expect(failed).toBe(scenario.named);
     }
   });
 
-  it("[MLO-4] reads every page of this attempt's jobs, once", () => {
+  it("[MLO-4] reads every page of every attempt's jobs, once", () => {
     if (canRunPosixBash(process.platform)) {
       const run = runStep({ results: { [LEG_KEY]: 'abandoned' }, served: IDLE_PAGES });
       expect(run.calls).toEqual([JOBS_CALL]);
     }
+  });
+
+  it('[MLO-4] Validate needs the leg, so its result is never missing', () => {
+    const doc = loadWorkflow();
+    const needs = [jobOf(doc, VALIDATE_KEY).needs ?? []].flat();
+    expect(needs).toContain(LEG_KEY);
   });
 
   it('[MLO-4] the step names the leg as the workflow does, and no other job shares it', () => {

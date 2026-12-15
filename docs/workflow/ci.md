@@ -399,13 +399,18 @@ scarce macOS runner never blocks a merge: when no runner ever picks the leg
 up, `Validate` warns and passes.
 
 - **Never ran.** A leg left in the queue until GitHub gives up is reported
-  `abandoned` or `cancelled`. `Validate` then reads this attempt's job list,
-  with `actions: read`, and excuses the leg only when its one record shows
-  no runner and no steps. The excuse covers that leg alone.
+  `abandoned` or `cancelled`. `Validate` then reads the run's job records,
+  every attempt's, with `actions: read`. An attempt lists every job, re-run
+  or carried over, so it holds one record of the leg. `Validate` excuses the
+  leg only when that record ended `cancelled` with no runner and no steps.
+  The excuse covers that leg alone.
 - **Ran.** A leg that got a runner must pass: a failure, a timeout or a
-  cancel after it started fails `Validate`.
+  cancel after it started fails `Validate`, and `failure` is never excused.
+  A re-run that gives the leg no runner does not clear an earlier attempt
+  in which it ran and did not pass.
 - **Fails closed.** A job list that cannot be read in full, or that holds no
-  record of the leg or more than one, fails `Validate`.
+  record of the leg for this attempt or more than one, fails `Validate`. The
+  failure line then names the leg beside any other job that failed.
 
 `MacosLegOptional.test.ts` runs the committed step against a stubbed `gh` to
 pin all of this.

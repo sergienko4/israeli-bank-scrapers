@@ -44,8 +44,8 @@ class GraphQLFetchStrategy extends NativeFetchStrategy {
    * @param baseUrl - GraphQL endpoint every operation is POSTed to.
    * @param defaultHeaders - Headers merged under each call's extraHeaders.
    * @param options - Bank-wide redirect, status, media type, decoding and
-   *   per-request cap defaults; `capOnlyWithIntegrity` keeps the cap for
-   *   operations that name an integrity policy, as the factory installs it.
+   *   per-request cap defaults; the native mediator factory sets `timeoutMs`,
+   *   which caps the time and response size of every operation.
    */
   constructor(
     baseUrl: string,
