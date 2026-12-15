@@ -84,9 +84,10 @@ const INHERITED_ENV_KEYS = ['FORCE_JAVASCRIPT_ACTIONS_TO_NODE24'];
 const BOT_COMMAND = 'node .github/scripts/ci/docs-staleness-bot-skip.cjs';
 const BOT_SKIP_SCRIPT = join(REPO_ROOT, '.github/scripts/ci/docs-staleness-bot-skip.cjs');
 
-/** Where {@link runBotSkip} makes the throwaway directory for each run. */
+/** Where {@link runBotSkip} and {@link runAggregator} make a throwaway directory per run. */
 const TEMP_ROOT = tmpdir();
 const BOT_TMP_PREFIX = join(TEMP_ROOT, 'docs-staleness-bot-');
+const AGGREGATOR_TMP_PREFIX = join(TEMP_ROOT, 'docs-staleness-validate-');
 
 /**
  * The bot step, pinned whole: no `uses`, `with` or `env` can hand it a token
@@ -424,23 +425,55 @@ interface IAggregatorRun {
 }
 
 /**
- * Run the aggregator's own step under bash, as Actions does with no `shell:`
- * set, over a `needs` context made of each job's result.
+ * A `needs` context made of each job's result, as the step reads it.
  *
  * @param results - Each needed job's result, by job key.
- * @returns What the step reported.
+ * @returns The context as JSON.
  */
-function runAggregator(results: Readonly<Record<string, string>>): IAggregatorRun {
-  const script = validateJob().steps?.[0]?.run ?? 'exit 99';
+function needsJson(results: Readonly<Record<string, string>>): string {
   const entries = Object.entries(results).map(([job, result]): [string, object] => [
     job,
     { result },
   ]);
   const needs = Object.fromEntries(entries);
-  const env = { ...process.env, NEEDS_JSON: JSON.stringify(needs) };
-  const result = spawnSync('bash', ['-e', '-c', script], { env, encoding: 'utf8' });
+  return JSON.stringify(needs);
+}
+
+/**
+ * Run the aggregator's own step in `dir` the way Actions does: from a file,
+ * under the workflow's `defaults.run.shell`, which [DSG-14] pins to
+ * {@link STRICT_DEFAULTS}.
+ *
+ * @param dir - Throwaway directory for the step's script.
+ * @param results - Each needed job's result, by job key.
+ * @returns What the step reported.
+ */
+function runAggregatorIn(dir: string, results: Readonly<Record<string, string>>): IAggregatorRun {
+  const file = join(dir, 'step.sh');
+  const script = validateJob().steps?.[0]?.run ?? 'exit 99';
+  writeFileSync(file, script, 'utf8');
+  const argv = STRICT_DEFAULTS.run.shell.split(' ');
+  const [command, ...rest] = argv.map(token => (token === '{0}' ? file : token));
+  const env = { ...process.env, NEEDS_JSON: needsJson(results) };
+  const result = spawnSync(command, rest, { env, encoding: 'utf8' });
   if (result.error) throw result.error;
   return { status: result.status ?? -1, stdout: result.stdout };
+}
+
+/**
+ * Run the aggregator's own step over a `needs` context made of each job's
+ * result, in a throwaway directory.
+ *
+ * @param results - Each needed job's result, by job key.
+ * @returns What the step reported.
+ */
+function runAggregator(results: Readonly<Record<string, string>>): IAggregatorRun {
+  const dir = mkdtempSync(AGGREGATOR_TMP_PREFIX);
+  try {
+    return runAggregatorIn(dir, results);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /**
