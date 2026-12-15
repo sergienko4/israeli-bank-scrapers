@@ -145,7 +145,6 @@ const PIPELINE_WELL_KNOWN_TXN_FIELDS = {
   ...PROVIDER_ANNOTATION_FIELDS,
   voidIndicators: ['dealSumType'],
   voucherFields: ['voucherNumberRatz', 'voucherNumberRatzOutbound'],
-  shekelAliases: ['שח', 'ש"ח', 'NIS', '₪'],
   fromDate: ['fromTransDate', 'fromDate', 'FromDate', 'startDate', 'retrievalStartDate'],
   toDate: ['toTransDate', 'toDate', 'ToDate', 'endDate', 'retrievalEndDate'],
 } satisfies Record<string, string[]>;

@@ -1,6 +1,7 @@
 /**
  * Txn currency resolution — picks a record's original currency from the
- * WK `currency` alias list and normalises shekel aliases to `ILS`.
+ * WK `currency` alias list and normalises a currency symbol to its
+ * ISO-4217 code.
  *
  * <p>The alias list is first-match-wins, and its order decides what
  * `ITransaction.originalCurrency` reports (issue #614: DigitalV3 rows
@@ -16,12 +17,31 @@
  * nested records are consulted only after a root miss.
  */
 
-import { PIPELINE_WELL_KNOWN_TXN_FIELDS as WK } from '../../../Registry/WK/ScrapeWK.js';
+import {
+  CURRENCY_SYMBOLS,
+  PIPELINE_WELL_KNOWN_TXN_FIELDS as WK,
+} from '../../../Registry/WK/ScrapeWK.js';
 import type { ApiRecord, ScalarFieldHit } from '../AutoMapperFacade/AutoMapperTypes.js';
 import { flattenObjectTree, matchFieldInRecord } from '../BfsFieldSearch/BfsFieldSearch.js';
 
-/** Shekel currency aliases from WK. */
-const SHEKEL_ALIASES = new Set(WK.shekelAliases);
+/** A currency symbol paired with the ISO-4217 code it resolves to. */
+type SymbolPair = readonly [string, string];
+
+/**
+ * Pair every symbol of one ISO-4217 code with that code.
+ * @param entry - ISO code and the symbols that resolve to it.
+ * @returns One `[symbol, code]` pair per symbol.
+ */
+function toSymbolPairs(entry: readonly [string, readonly string[]]): SymbolPair[] {
+  const [code, symbols] = entry;
+  return symbols.map((symbol): SymbolPair => [symbol, code]);
+}
+
+/** Every WK currency symbol paired with its ISO-4217 code. */
+const SYMBOL_PAIRS = Object.entries(CURRENCY_SYMBOLS).flatMap(toSymbolPairs);
+
+/** Currency symbol → ISO-4217 code, built once from the WK table. */
+const SYMBOL_TO_ISO: ReadonlyMap<string, string> = new Map(SYMBOL_PAIRS);
 
 /** One `[key, value]` pair of a raw record. */
 type RecordEntry = readonly [string, unknown];
@@ -76,13 +96,16 @@ function findCurrencyHit(raw: ApiRecord): ScalarFieldHit {
 }
 
 /**
- * Normalize currency — convert shekel aliases to standard ILS.
+ * Normalise a raw currency to its ISO-4217 code.
+ *
+ * <p>A symbol listed in the WK currency-symbol table becomes its ISO code.
+ * Anything else — already an ISO code, or a symbol several currencies
+ * share — is returned unchanged rather than guessed.
  * @param raw - Raw currency string.
- * @returns Normalized currency code.
+ * @returns ISO-4217 code, or the raw value when it is not a listed symbol.
  */
 function normalizeCurrency(raw: string): string {
-  if (SHEKEL_ALIASES.has(raw)) return 'ILS';
-  return raw;
+  return SYMBOL_TO_ISO.get(raw) ?? raw;
 }
 
 export { findCurrencyHit, normalizeCurrency };
