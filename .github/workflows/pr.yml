@@ -1152,9 +1152,12 @@ jobs:
   #   parallel jobs is skipped (e.g. docs-only PR → unit-tests is
   #   skipped, and `skipped` is an allowed result here).
   #
-  #   Verify step fails the aggregator when ANY needed job reports
-  #   `failure` or `cancelled`. `skipped` and `success` both pass —
-  #   skipping is the legitimate outcome for src=false short-circuits.
+  #   Verify step fails the aggregator when ANY needed job reports a
+  #   result other than `success` or `skipped` — not only `failure` or
+  #   `cancelled`: a macOS leg that never got a runner once reported
+  #   `abandoned` and passed as green. Such a PR now waits until the
+  #   job is re-run. `skipped` passes, as the legitimate outcome for
+  #   src=false short-circuits.
   # ──────────────────────────────────────────────────────────────
   validate:
     name: Validate
@@ -1191,9 +1194,9 @@ jobs:
           set -euo pipefail
           echo "Aggregator inputs:"
           echo "$NEEDS_JSON" | jq -r 'to_entries | map("  \(.key): \(.value.result)") | .[]'
-          FAILED=$(echo "$NEEDS_JSON" | jq -r 'to_entries | map(select(.value.result == "failure" or .value.result == "cancelled")) | map(.key) | join(",")')
+          FAILED=$(echo "$NEEDS_JSON" | jq -r 'to_entries | map(select(.value.result != "success" and .value.result != "skipped")) | map(.key) | join(",")')
           if [ -n "$FAILED" ]; then
-            echo "::error::Validate gate FAILED — these jobs reported failure or cancelled: $FAILED"
+            echo "::error::Validate gate FAILED — these jobs reported neither success nor skipped: $FAILED"
             exit 1
           fi
           echo "✅ All parallel validate gates green (success or skipped)."

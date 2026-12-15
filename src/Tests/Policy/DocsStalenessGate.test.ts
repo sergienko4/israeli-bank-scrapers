@@ -10,21 +10,23 @@
  *
  * <p>Bot PRs are exempt through the same `is-bot-pr.cjs` predicate the PR-body
  * gates use: a bot cannot update the bound page. What this test pins is that
- * the gate stays a gate — it runs on every pull request, `Validate` fails when
- * it fails or is cancelled, it cannot swallow its own failure, it runs exactly
- * once, and it skips only what the shared predicate calls a bot PR. The job
- * references no repository secret, and the bot check runs as a plain `node`
- * step, so the pull request's code it loads receives no token. The job's own
- * fields are fixed, which keeps it on a GitHub-hosted `ubuntu-latest` runner
- * with no container or services, and the `env:` keys the workflow and the job
- * declare are allowlisted, so no preload declared there runs code ahead of the
- * pinned steps.
+ * the gate stays a gate — it runs on every pull request, `Validate` fails
+ * unless it succeeds or is skipped, it cannot swallow its own failure, it runs
+ * exactly once, and it skips only what the shared predicate calls a bot PR.
+ * The job references no repository secret, and the bot check runs as a plain
+ * `node` step, so the pull request's code it loads receives no token. The
+ * job's own fields are fixed, which keeps it on a GitHub-hosted
+ * `ubuntu-latest` runner with no container or services, and the `env:` keys
+ * the workflow and the job declare are allowlisted, so no preload declared
+ * there runs code ahead of the pinned steps.
  *
  * <p>The gate's steps are pinned whole, and the code of the bot script and the
  * aggregator's step line for line: finite cases and fragment checks cannot
  * rule out an extra skip condition, a decoy step, a moved working directory,
  * or a script that keeps the right lines behind an early exit. Changing any of
- * them on purpose means updating its pin here.
+ * them on purpose means updating its pin here. The aggregator's step is also
+ * run over `needs` contexts, as the pin alone cannot show what its filter
+ * lets through.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -220,14 +222,48 @@ const AGGREGATOR_STEP = {
     'set -euo pipefail',
     'echo "Aggregator inputs:"',
     'echo "$NEEDS_JSON" | jq -r \'to_entries | map("  \\(.key): \\(.value.result)") | .[]\'',
-    'FAILED=$(echo "$NEEDS_JSON" | jq -r \'to_entries | map(select(.value.result == "failure" or .value.result == "cancelled")) | map(.key) | join(",")\')',
+    'FAILED=$(echo "$NEEDS_JSON" | jq -r \'to_entries | map(select(.value.result != "success" and .value.result != "skipped")) | map(.key) | join(",")\')',
     'if [ -n "$FAILED" ]; then',
-    'echo "::error::Validate gate FAILED — these jobs reported failure or cancelled: $FAILED"',
+    'echo "::error::Validate gate FAILED — these jobs reported neither success nor skipped: $FAILED"',
     'exit 1',
     'fi',
     'echo "✅ All parallel validate gates green (success or skipped)."',
   ],
 };
+
+/** A result for each job the aggregator needs, and what its step then does. */
+interface INeedsCase {
+  readonly name: string;
+  readonly results: Readonly<Record<string, string>>;
+  readonly status: number;
+  readonly says: string;
+}
+
+/**
+ * `needs` contexts the aggregator's own script runs over. GitHub reported a
+ * job that never got a runner as `abandoned`, so any result but `success` or
+ * `skipped` must fail, naming its job.
+ */
+const NEEDS_CASES: readonly INeedsCase[] = [
+  {
+    name: 'passes when every job succeeded or was skipped',
+    results: { a: 'success', b: 'skipped' },
+    status: 0,
+    says: 'All parallel validate gates green',
+  },
+  {
+    name: 'fails naming a job GitHub abandoned',
+    results: { a: 'success', b: 'skipped', c: 'abandoned' },
+    status: 1,
+    says: 'reported neither success nor skipped: c',
+  },
+  {
+    name: 'fails naming the failed and cancelled jobs',
+    results: { a: 'failure', b: 'cancelled', c: 'success' },
+    status: 1,
+    says: 'reported neither success nor skipped: a,b',
+  },
+];
 
 /** Shell that would let a failing command pass. */
 const SWALLOWED_FAILURE = /\|\|\s*(?:true|:)(?![\w-])|set \+e/;
@@ -379,6 +415,32 @@ function sorted(list: readonly string[]): readonly string[] {
 function aggregatorSteps(): readonly unknown[] {
   const steps = validateJob().steps ?? [];
   return steps.map(step => ({ ...step, run: scriptLines(step.run ?? '') }));
+}
+
+/** What one run of the aggregator's step reported. */
+interface IAggregatorRun {
+  readonly status: number;
+  readonly stdout: string;
+}
+
+/**
+ * Run the aggregator's own step under bash, as Actions does with no `shell:`
+ * set, over a `needs` context made of each job's result.
+ *
+ * @param results - Each needed job's result, by job key.
+ * @returns What the step reported.
+ */
+function runAggregator(results: Readonly<Record<string, string>>): IAggregatorRun {
+  const script = validateJob().steps?.[0]?.run ?? 'exit 99';
+  const entries = Object.entries(results).map(([job, result]): [string, object] => [
+    job,
+    { result },
+  ]);
+  const needs = Object.fromEntries(entries);
+  const env = { ...process.env, NEEDS_JSON: JSON.stringify(needs) };
+  const result = spawnSync('bash', ['-e', '-c', script], { env, encoding: 'utf8' });
+  if (result.error) throw result.error;
+  return { status: result.status ?? -1, stdout: result.stdout };
 }
 
 /**
@@ -621,7 +683,7 @@ describe('Docs staleness gate', () => {
     expect(doc.on.pull_request).toEqual(PR_TRIGGER);
   });
 
-  it('[DSG-12] Validate fails when any job it needs fails or is cancelled', () => {
+  it('[DSG-12] Validate fails unless each job it needs succeeded or was skipped', () => {
     const job = validateJob();
     const steps = aggregatorSteps();
     expect(job.if).toBe(AGGREGATOR_CONDITION);
@@ -670,5 +732,11 @@ describe('Docs staleness gate', () => {
     const allowed = sorted(GATE_JOB_FIELDS);
     expect(job['runs-on']).toBe(HOSTED_RUNNER);
     expect(actual).toEqual(allowed);
+  });
+
+  it.each(NEEDS_CASES)('[DSG-18] Validate $name', ({ results, status, says }) => {
+    const run = runAggregator(results);
+    expect(run.status).toBe(status);
+    expect(run.stdout).toContain(says);
   });
 });

@@ -120,6 +120,12 @@ cancellation does not stop. Their steps still stop: GitHub re-checks each
 unfinished step's `if`, and a step that names no status function means
 `success()`. `SonarPrScanGate.test.ts` SPS-4 keeps the Sonar steps that way.
 
+`Validate` passes only when each job it needs reports `success` or
+`skipped`, and fails naming any other. GitHub reports more than `failure` and
+`cancelled`: a macOS leg that never got a runner once reported `abandoned`,
+which passed as green. Such a PR waits until that job is re-run.
+`DocsStalenessGate.test.ts` runs the step over these results.
+
 ## A push stays under the job limit
 
 BLUF: one push to a PR needs at most 15 runners at once before `Validate`
