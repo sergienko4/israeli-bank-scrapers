@@ -121,9 +121,10 @@ unfinished step's `if`, and a step that names no status function means
 `success()`. `SonarPrScanGate.test.ts` SPS-4 keeps the Sonar steps that way.
 
 `Validate` passes only when each job it needs reports `success` or
-`skipped`, and fails naming any other. GitHub reports more than `failure` and
-`cancelled`: a macOS leg that never got a runner once reported `abandoned`,
-which passed as green. Such a PR waits until that job is re-run.
+`skipped`, and fails naming any other, bar a bash 3.2 leg that never ran
+(see "The bash 3.2 leg is optional"). GitHub reports more than `failure` and
+`cancelled`: a job that never got a runner once reported `abandoned`, which
+passed as green. Such a PR waits until that job is re-run.
 `DocsStalenessGate.test.ts` runs the step over these results.
 
 ## A push stays under the job limit
@@ -390,6 +391,24 @@ push inside the account's concurrent-job limit.
   set, so adding a step there means repeating this check. Decoupling never
   shares a job with the build, whose guardrails hash `lib/`, or with the
   memory gate, which adds the same `../base` worktree.
+
+## The bash 3.2 leg is optional
+
+BLUF: `Gate scripts on bash 3.2 (macOS)` must pass when it runs, but a
+scarce macOS runner never blocks a merge: when no runner ever picks the leg
+up, `Validate` warns and passes.
+
+- **Never ran.** A leg left in the queue until GitHub gives up is reported
+  `abandoned` or `cancelled`. `Validate` then reads this attempt's job list,
+  with `actions: read`, and excuses the leg only when its one record shows
+  no runner and no steps. The excuse covers that leg alone.
+- **Ran.** A leg that got a runner must pass: a failure, a timeout or a
+  cancel after it started fails `Validate`.
+- **Fails closed.** A job list that cannot be read in full, or that holds no
+  record of the leg or more than one, fails `Validate`.
+
+`MacosLegOptional.test.ts` runs the committed step against a stubbed `gh` to
+pin all of this.
 
 ## Package & E2E factory
 

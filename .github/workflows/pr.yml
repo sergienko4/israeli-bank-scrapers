@@ -708,6 +708,9 @@ jobs:
   #
   # `lint:shell-portability` deliberately stays on ubuntu only: it
   # is a static scan whose result cannot depend on the host shell.
+  #
+  # `Validate` treats this leg as optional: when no macOS runner picks
+  # it up, Validate warns and passes. When it runs, it must pass.
   # ──────────────────────────────────────────────────────────────
   portability-macos:
     name: Gate scripts on bash 3.2 (macOS)
@@ -1162,11 +1165,19 @@ jobs:
   #   skipped, and `skipped` is an allowed result here).
   #
   #   Verify step fails the aggregator when ANY needed job reports a
-  #   result other than `success` or `skipped`. GitHub reports more
-  #   than `failure` and `cancelled`: a macOS leg that never got a
-  #   runner once reported `abandoned`, which passed as green. Such a
-  #   PR waits until that job is re-run. `skipped` passes, as the
-  #   legitimate outcome for src=false short-circuits.
+  #   result other than `success` or `skipped`, bar a bash 3.2 leg that
+  #   never ran (below). GitHub reports more than `failure` and
+  #   `cancelled`: a job that never got a runner once reported
+  #   `abandoned`, which passed as green. Such a PR waits until that job
+  #   is re-run. `skipped` passes, as the legitimate outcome for
+  #   src=false short-circuits.
+  #
+  #   The bash 3.2 leg is optional. macOS runners are scarce, and a
+  #   leg that no runner picks up is reported `abandoned` or
+  #   `cancelled`. The step excuses it, with a warning, only when this
+  #   attempt's job record shows no runner and no steps; it reads that
+  #   record with `actions: read`. Any other result but `success` or
+  #   `skipped` fails, so a leg that ran must pass.
   # ──────────────────────────────────────────────────────────────
   validate:
     name: Validate
@@ -1183,6 +1194,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # this attempt's job records, to tell whether the bash 3.2 leg ran
     outputs:
       src_touched: ${{ needs.changes.outputs.src }}
       md_touched: ${{ needs.changes.outputs.md }}
@@ -1199,11 +1211,31 @@ jobs:
       - name: Verify all gates green
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          MACOS_JOB: Gate scripts on bash 3.2 (macOS)
         run: |
           set -euo pipefail
           echo "Aggregator inputs:"
           echo "$NEEDS_JSON" | jq -r 'to_entries | map("  \(.key): \(.value.result)") | .[]'
-          FAILED=$(echo "$NEEDS_JSON" | jq -r 'to_entries | map(select(.value.result != "success" and .value.result != "skipped")) | map(.key) | join(",")')
+          EXCUSED=""
+          MACOS=$(echo "$NEEDS_JSON" | jq -r '.["portability-macos"].result // "skipped"')
+          case "$MACOS" in
+            success | skipped | failure) ;;
+            *)
+              if ! JOBS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"); then
+                echo "::error::Could not read this run's jobs to tell whether $MACOS_JOB ran"
+                exit 1
+              fi
+              IDLE=$(echo "$JOBS" | jq -s --arg name "$MACOS_JOB" '[.[].jobs[] | select(.name == $name)] | length == 1 and all((.runner_id // 0) == 0 and (.runner_name // "") == "" and (.steps // [] | length) == 0)')
+              if [ "$IDLE" != "true" ]; then
+                echo "::error::$MACOS_JOB reported $MACOS, and its job record does not show that it never got a runner"
+                exit 1
+              fi
+              EXCUSED="portability-macos"
+              echo "::warning::$MACOS_JOB never got a runner, so bash 3.2 went unchecked in this run"
+              ;;
+          esac
+          FAILED=$(echo "$NEEDS_JSON" | jq -r --arg excused "$EXCUSED" 'to_entries | map(select(.key != $excused and .value.result != "success" and .value.result != "skipped")) | map(.key) | join(",")')
           if [ -n "$FAILED" ]; then
             echo "::error::Validate gate FAILED — these jobs reported neither success nor skipped: $FAILED"
             exit 1
