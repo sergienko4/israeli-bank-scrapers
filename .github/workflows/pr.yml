@@ -1174,10 +1174,14 @@ jobs:
   #
   #   The bash 3.2 leg is optional. macOS runners are scarce, and a
   #   leg that no runner picks up is reported `abandoned` or
-  #   `cancelled`. The step excuses it, with a warning, only when this
-  #   attempt's job record shows no runner and no steps; it reads that
-  #   record with `actions: read`. Any other result but `success` or
-  #   `skipped` fails, so a leg that ran must pass.
+  #   `cancelled`. The step reads the run's job records, every
+  #   attempt's, with `actions: read`. An attempt lists every job,
+  #   re-run or carried over, so it holds one record of the leg. The
+  #   step excuses the leg, with a warning, only when that record
+  #   ended `cancelled` with no runner and no steps, and every attempt
+  #   that gave the leg a runner shows that it passed. `failure` is
+  #   never excused. A leg that is not excused fails with the other
+  #   failed jobs, and the failure line names them all.
   # ──────────────────────────────────────────────────────────────
   validate:
     name: Validate
@@ -1194,7 +1198,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read # this attempt's job records, to tell whether the bash 3.2 leg ran
+      actions: read # this run's job records, to tell whether the bash 3.2 leg ran
     outputs:
       src_touched: ${{ needs.changes.outputs.src }}
       md_touched: ${{ needs.changes.outputs.md }}
@@ -1222,17 +1226,20 @@ jobs:
           case "$MACOS" in
             success | skipped | failure) ;;
             *)
-              if ! JOBS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"); then
+              EXCUSABLE='def ran: (.runner_id // 0) != 0 or (.runner_name // "") != "" or (.steps // [] | length) != 0;
+                [.[].jobs[] | select(.name == $name)] as $legs
+                | [$legs[] | select(.run_attempt == $attempt)] as $now
+                | ($now | length) == 1
+                and ($now[0] | .conclusion == "cancelled" and (ran | not))
+                and ($legs | all(.run_attempt == $attempt or (ran | not) or .conclusion == "success"))'
+              if ! JOBS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100"); then
                 echo "::error::Could not read this run's jobs to tell whether $MACOS_JOB ran"
-                exit 1
+              elif [ "$(echo "$JOBS" | jq -s --arg name "$MACOS_JOB" --argjson attempt "$GITHUB_RUN_ATTEMPT" "$EXCUSABLE")" != "true" ]; then
+                echo "::error::$MACOS_JOB reported $MACOS, and its job records do not show that it got no runner in this attempt and passed in every attempt that gave it one"
+              else
+                EXCUSED="portability-macos"
+                echo "::warning::$MACOS_JOB never got a runner, so bash 3.2 went unchecked in this run"
               fi
-              IDLE=$(echo "$JOBS" | jq -s --arg name "$MACOS_JOB" '[.[].jobs[] | select(.name == $name)] | length == 1 and all((.runner_id // 0) == 0 and (.runner_name // "") == "" and (.steps // [] | length) == 0)')
-              if [ "$IDLE" != "true" ]; then
-                echo "::error::$MACOS_JOB reported $MACOS, and its job record does not show that it never got a runner"
-                exit 1
-              fi
-              EXCUSED="portability-macos"
-              echo "::warning::$MACOS_JOB never got a runner, so bash 3.2 went unchecked in this run"
               ;;
           esac
           FAILED=$(echo "$NEEDS_JSON" | jq -r --arg excused "$EXCUSED" 'to_entries | map(select(.key != $excused and .value.result != "success" and .value.result != "skipped")) | map(.key) | join(",")')
