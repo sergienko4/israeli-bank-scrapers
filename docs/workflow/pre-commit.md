@@ -102,7 +102,7 @@ The summary at the end names every failing gate. Detail logs are written to
 - A list line it cannot read, a list with no digest, or one without exactly one `key-check:` line fails the gate rather than shrinking the list.
 - The key comes from `PII_DENYLIST_KEY` or `~/.config/israeli-bank-scrapers/pii-denylist.key`. With neither, the hook prints a ⚠️ line and skips the gate rather than reporting a pass. A key that does not match the list's `key-check:` line fails the gate.
 - A value is added with the recipe in the list's header. Its `newEntry` refuses a missing key, or one that does not match the `key-check:` line, because an entry made under it would never match. It refuses, before hashing, a value that is not a string of 3 or more characters, not counting the spaces around it: no scanned token is shorter, and hashing a non-string throws an error that echoes the value.
-- In CI the `PII denylist scan` job runs the same script over the pull request's additions, with the key from the `pii-denylist` environment. A missing key fails it on a pull request from this repository; a Dependabot pull request gets no secret, so there it warns and skips.
+- In CI the `PII denylist scan` job runs the same script over the pull request's additions, with the key from the `pii-denylist` environment once the maintainer approves the run. It runs only on a pull request from a branch of this repository that Dependabot did not open, and a missing key fails it there. A fork's or Dependabot's pull request gets no secret, so the job is skipped; a commit the maintainer pushes onto one is scanned only by this hook.
 
 ## Skipping the hook (don't)
 

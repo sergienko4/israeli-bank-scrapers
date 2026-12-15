@@ -643,16 +643,25 @@ jobs:
   # not a step of `Static checks`: that job restores the npm and pip
   # caches. It installs nothing; the scan needs only git and Node.
   #
-  # A fork or Dependabot PR gets no secret, so the scan warns and skips
-  # there. On any other PR a missing or wrong key fails the job.
+  # The key reaches a run only once the maintainer approves the
+  # environment, so on a PR from a branch of this repository the job,
+  # and Validate after it, waits for that approval; a missing or wrong
+  # key then fails the job. A fork or Dependabot PR gets no secret, so
+  # the job is skipped there, which Validate passes; a commit the
+  # maintainer pushes onto such a PR is scanned only by the hook.
+  # SecretJobEnvironmentGate [SJE-3] pins the condition.
   #
-  # Required repo setup: the `pii-denylist` environment, without
-  # reviewers, holding the PII_DENYLIST_KEY secret.
+  # Required repo setup: the `pii-denylist` environment, with the
+  # maintainer as its required reviewer, holding the PII_DENYLIST_KEY
+  # secret.
   # ──────────────────────────────────────────────────────────────
   pii-scan:
     name: PII denylist scan
     needs: changes
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     environment:
       name: pii-denylist
@@ -675,7 +684,7 @@ jobs:
         env:
           BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           PII_DENYLIST_KEY: ${{ secrets.PII_DENYLIST_KEY }}
-          PII_DENYLIST_KEY_REQUIRED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
+          PII_DENYLIST_KEY_REQUIRED: 'true'
         run: npm run lint:pii-staged
 
   # ──────────────────────────────────────────────────────────────

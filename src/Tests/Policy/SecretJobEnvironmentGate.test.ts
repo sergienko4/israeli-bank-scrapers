@@ -13,8 +13,15 @@
  *   SJE-2  the check sees each secret a job reads, its workflow's `env` and
  *          uses that name no single secret included, and both ways a job
  *          names an environment
+ *   SJE-3  the PII scan runs only on a PR from a branch of this repository
+ *          that Dependabot did not open, and there requires its key: a
+ *          fork's or Dependabot's PR gets no secret, so an approval there
+ *          would release nothing
  */
 
+import { parse } from 'yaml';
+
+import { readRepoFile } from '../Helpers/RepoFiles.js';
 import type { IWorkflow, IWorkflowJob } from '../Helpers/WorkflowSecrets.js';
 import { allJobs, jobsWith, secretsOf } from '../Helpers/WorkflowSecrets.js';
 
@@ -110,6 +117,32 @@ const SYNTHETIC: Readonly<Record<string, IWorkflow>> = {
   'reads.yml': UNUSUAL_READS,
 };
 
+const PR_WORKFLOW = '.github/workflows/pr.yml';
+
+/** The PII scan's job-level `if:`, as its folded lines join. */
+const PII_SCAN_IF = [
+  "github.event_name == 'pull_request'",
+  'github.event.pull_request.head.repo.full_name == github.repository',
+  "github.event.pull_request.user.login != 'dependabot[bot]'",
+].join(' && ');
+
+/** A job's condition and its steps' `env`, as SJE-3 reads them. */
+interface IConditionedJob {
+  readonly if?: unknown;
+  readonly steps?: readonly { readonly env?: Readonly<Record<string, unknown>> }[];
+}
+
+/**
+ * The PII scan job, as `pr.yml` declares it.
+ *
+ * @returns The job, or an empty one when `pr.yml` has none.
+ */
+function piiScanJob(): IConditionedJob {
+  const raw = readRepoFile(PR_WORKFLOW);
+  const doc = parse(raw) as { readonly jobs?: Readonly<Record<string, IConditionedJob>> };
+  return doc.jobs?.['pii-scan'] ?? {};
+}
+
 /**
  * Whether a job reads a secret that must live in an environment.
  *
@@ -151,5 +184,13 @@ describe('SecretJobEnvironmentGate', () => {
       isEnvironmentNeeded: control.isEnvironmentNeeded,
       environment: control.environment,
     });
+  });
+
+  it('[SJE-3] PiiScan_ShouldRunOnlyWhereItsKeyIsRequired', () => {
+    const job = piiScanJob();
+    const steps = job.steps ?? [];
+    const readers = steps.filter(step => step.env?.PII_DENYLIST_KEY !== undefined);
+    const required = readers.map(step => step.env?.PII_DENYLIST_KEY_REQUIRED);
+    expect({ if: job.if, required }).toEqual({ if: PII_SCAN_IF, required: ['true'] });
   });
 });
