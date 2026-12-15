@@ -40,10 +40,10 @@ fixed order:
    in both currencies, so the charged and original amounts of one record must
    share a direction. `signCardAmounts` inspects the pair before either amount
    is mapped, and does so only when the institution is a declared card issuer.
-   When exactly one of them carries a minus — VisaCal signs
-   `amtBeforeConvAndIndex` but not `trnAmt` — the record is read as a credit and
-   both amounts are normalised negative. A bank record whose two amounts
-   disagree is left exactly as it arrived.
+   When exactly one of them carries a minus — VisaCal signs the charged
+   `amtBeforeConvAndIndex` but not the original `trnAmt` — the record is read as
+   a credit and both amounts are normalised negative. A bank record whose two
+   amounts disagree is left exactly as it arrived.
 2. **Card inversion.** For card issuers the sign is _inverted_, not forced, so a
    refund that already arrived negative becomes positive rather than collapsing
    back into a charge.

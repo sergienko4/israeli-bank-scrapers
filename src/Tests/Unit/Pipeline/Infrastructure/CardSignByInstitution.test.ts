@@ -103,9 +103,10 @@ const ISRACARD_FX_REFUND = {
 
 describe('charge sign when only one of the two amount fields is signed', () => {
   it('returns a VisaCal refund as money back, in BOTH amount fields', () => {
-    // The gap this covers. VisaCal never signs `trnAmt` — it is a magnitude —
-    // so inverting it alone booked the refund as a 250 expense, while
-    // `originalAmount` came out +250. The row contradicted itself.
+    // The gap this covers. VisaCal signs `amtBeforeConvAndIndex` (the charged
+    // amount) but never `trnAmt` (the original amount, a bare magnitude), so
+    // inverting each field on its own left one side at +250 and the other at
+    // -250. The row contradicted itself.
     const txn = mapped(VISACAL_REFUND, true);
     expect(txn.chargedAmount).toBe(250);
     expect(txn.originalAmount).toBe(250);
@@ -140,10 +141,10 @@ describe('charge sign when only one of the two amount fields is signed', () => {
     expect(txn.originalAmount).toBe(-40);
   });
 
-  it('reconciles a foreign refund whose billed amount is unsigned', () => {
+  it('reconciles a foreign refund whose original amount is unsigned', () => {
     const txn = mapped({ ...VISACAL_REFUND, trnAmt: 100, amtBeforeConvAndIndex: -25 }, true);
-    expect(txn.chargedAmount).toBe(100);
-    expect(txn.originalAmount).toBe(25);
+    expect(txn.chargedAmount).toBe(25);
+    expect(txn.originalAmount).toBe(100);
   });
 
   it('keeps both amounts on the same side when the record omits the original', () => {
@@ -159,13 +160,13 @@ describe('charge sign when only one of the two amount fields is signed', () => {
     // Reconciliation is scoped to declared card issuers. Banks net debit and
     // credit into an already-signed amount and must not be second-guessed.
     const txn = mapped({ ...VISACAL_REFUND, trnAmt: 250, amtBeforeConvAndIndex: -250 }, false);
-    expect(txn.chargedAmount).toBe(250);
-    expect(txn.originalAmount).toBe(-250);
+    expect(txn.chargedAmount).toBe(-250);
+    expect(txn.originalAmount).toBe(250);
   });
 
   it('does not produce negative zero when reconciling a zero amount', () => {
     const txn = mapped({ ...VISACAL_REFUND, trnAmt: 0 }, true);
-    const isNegativeZero = Object.is(txn.chargedAmount, -0);
+    const isNegativeZero = Object.is(txn.originalAmount, -0);
     expect(isNegativeZero).toBe(false);
   });
 });

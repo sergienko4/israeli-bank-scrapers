@@ -305,11 +305,36 @@ describe('VisaCal charge sign, end to end through the shape', () => {
   });
 
   it('books a credit as money returned, in BOTH amount fields', () => {
-    // CAL leaves `trnAmt` unsigned, so inverting it alone booked this refund
-    // as a 250 expense while `originalAmount` came out +250 — a row that
-    // contradicted itself. Both fields must land on the same side.
+    // CAL leaves `trnAmt` (the original amount) unsigned, so inverting each
+    // field alone booked the original amount as a 250 expense while the
+    // billed amount came out +250 — a row that contradicted itself. Both
+    // fields must land on the same side.
     const txn = scrapeRow(CREDIT_ROW);
     expect(txn.chargedAmount).toBe(250);
     expect(txn.originalAmount).toBe(250);
+  });
+
+  it('bills one installment while keeping the full purchase as the original', () => {
+    const row = { ...CHARGE_ROW, amtBeforeConvAndIndex: 464, trnAmt: 4640 };
+    const txn = scrapeRow(row);
+    expect(txn.chargedAmount).toBe(-464);
+    expect(txn.originalAmount).toBe(-4640);
+  });
+
+  it('bills nothing for a waived fee while keeping its original price', () => {
+    const row = { ...CHARGE_ROW, amtBeforeConvAndIndex: 0, trnAmt: 19.9 };
+    const txn = scrapeRow(row);
+    expect(txn.chargedAmount).toBe(0);
+    expect(txn.originalAmount).toBe(-19.9);
+  });
+
+  it('pairs each amount of a foreign purchase with its own currency', () => {
+    const fx = { amtBeforeConvAndIndex: 84.78, trnAmt: 24.99 };
+    const symbols = { trnCurrencySymbol: '$', debCrdCurrencySymbol: '₪' };
+    const txn = scrapeRow({ ...CHARGE_ROW, ...fx, ...symbols });
+    expect(txn.chargedAmount).toBe(-84.78);
+    expect(txn.chargedCurrency).toBe('ILS');
+    expect(txn.originalAmount).toBe(-24.99);
+    expect(txn.originalCurrency).toBe('$');
   });
 });
