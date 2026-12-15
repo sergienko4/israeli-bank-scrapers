@@ -122,10 +122,12 @@ the suite below runs too. To bump by hand, edit `requirements.in` and run
 `pip-compile --generate-hashes --output-file=requirements.txt requirements.in`
 inside `.github/zizmor/`.
 
-The scan also reads `.github/dependabot.yml`: zizmor's `dependabot-cooldown`
-audit flags an update entry whose cooldown is missing or under 7 days (see
-[Dependency updates](dependency-updates.md#cooldown)). The `pull_request`
-paths include the file, so a cooldown edit meets the audit before it merges.
+The scan also reads `.github/dependabot.yml`, and the `pull_request` paths
+include the file, so a Dependabot config edit meets zizmor's Dependabot audits
+before it merges. The 7-day cooldown floor does not rest on them: 1.30.0's
+`dependabot-cooldown` audit stops at the first entry that passes, so
+`DependabotCooldown.test.ts` checks every entry (see
+[Dependency updates](dependency-updates.md#cooldown)).
 
 The `WSG-*` cases in `WorkflowSecurityGate.test.ts` pin all of this, because
 every part can be removed by a well-meaning edit without anything else going

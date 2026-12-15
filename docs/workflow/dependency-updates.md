@@ -7,6 +7,7 @@ source-files:
   - scripts/dev-tooling/probe-in-container.sh
   - scripts/dev-tooling/watch.mjs
   - .github/workflows/dependabot-auto-merge.yml
+  - src/Tests/Policy/DependabotCooldown.test.ts
 ---
 
 # Dependency updates
@@ -28,11 +29,18 @@ group's `exclude-patterns`, so the split does not depend on group order.
 Every entry sets `cooldown: default-days: 7`, so a version update proposes
 only the newest release that is at least 7 days old (GitHub's default is 3).
 That gives a registry time to pull a compromised or broken release before it
-reaches a pull request. Security updates do not wait. zizmor's
-`dependabot-cooldown` audit fails `workflow-security.yml` on an entry with a
-missing or shorter cooldown, on every pull request that edits
-`.github/dependabot.yml` and on every merge
-([Code scanning](code-scanning.md#why-zizmor-decides)).
+reaches a pull request. Security updates do not wait.
+
+`src/Tests/Policy/DependabotCooldown.test.ts` fails when any entry's cooldown
+is missing, waits under 7 days (in `default-days` or a `semver-*-days` rule),
+or is narrowed by `include` or `exclude`, so some packages skip the 7-day wait.
+The Unit tests job runs it on every pull request that edits
+`.github/dependabot.yml`.
+
+zizmor's `dependabot-cooldown` audit also reads the file
+([Code scanning](code-scanning.md#why-zizmor-decides)), but it is not the
+guard: 1.30.0 stops at the first entry that passes, so it misses a short
+cooldown on a later entry.
 
 ## npm groups
 

@@ -37,7 +37,7 @@
  *   <li>the scan still covers composite actions, a blind spot that once
  *       hid two real findings;</li>
  *   <li>the scan covers the Dependabot config, and a change to that config
- *       runs the scan, or a shortened update cooldown merges unseen.</li>
+ *       runs the scan, or zizmor's Dependabot audits never see it.</li>
  * </ul>
  */
 
@@ -616,14 +616,15 @@ describe('workflow-security zizmor gate', () => {
   );
 
   /**
-   * zizmor's `dependabot-cooldown` audit reads only a Dependabot config it is
-   * given, so without the path an update cooldown under 7 days merges green.
+   * zizmor's Dependabot audits read only a config they are given, so without
+   * the path a config edit is never audited. DependabotCooldown.test.ts pins
+   * the cooldown floor itself.
    */
   it.each(scannerRuns)('[WSG-18] the $label covers the Dependabot config', ({ run }) => {
     expect(run).toContain(DEPENDABOT_CONFIG);
   });
 
-  /** A config-only change must meet that audit on its pull request, not first on main. */
+  /** A config-only change must meet those audits on its pull request, not first on main. */
   it('[WSG-19] a Dependabot-config change runs the scan on its pull request', () => {
     const paths = loadWorkflow().on?.pull_request?.paths ?? [];
     expect(paths).toContain(DEPENDABOT_CONFIG);
