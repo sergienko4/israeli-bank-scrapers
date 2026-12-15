@@ -8,9 +8,9 @@
 # point at any well-scored repository. For each repository it reads the
 # OpenSSF Scorecard API and fails the build (exit 1) when:
 #   - a package has no reviewed repository;
-#   - its result is missing, has no score from 0 to 10, or is older
-#     than MAX_AGE_DAYS (the API can serve years-old results), unless
-#     the package is in SCORECARD_UNSCORED;
+#   - the request fails, or its reply is not one result with a score
+#     from 0 to 10 dated within the last MAX_AGE_DAYS (the API can serve
+#     years-old results), unless the package is in SCORECARD_UNSCORED;
 #   - its score is below the threshold, unless the package is in
 #     SCORECARD_ACCEPTED;
 #   - the requirements file yields no package at all.
@@ -102,17 +102,20 @@ excuse() {
 }
 
 # usable_score <owner/repo>
-# Prints the score when the reply is one result with a score from 0 to
-# 10 (Scorecard reports -1 when no check is conclusive), dated at most
-# MAX_AGE_DAYS ago. Prints nothing for anything else, including a
-# failed request.
+# Prints the score when the request succeeds and its reply is one result
+# with a score from 0 to 10 (Scorecard reports -1 when no check is
+# conclusive), dated neither in the future nor more than MAX_AGE_DAYS
+# ago. Prints nothing for anything else.
 usable_score() {
-  curl -fsS --max-time 30 "${SCORECARD_API}/$1" 2>/dev/null \
+  local reply
+  reply=$(curl -fsS --max-time 30 "${SCORECARD_API}/$1" 2>/dev/null) || return 0
+  printf '%s' "$reply" \
     | jq -rs --argjson max "$MAX_AGE_DAYS" '
         select(length == 1) | .[0]
         | select((.score | type) == "number" and .score >= 0 and .score <= 10)
         | select((.date | type) == "string")
-        | select((now - (.date[0:10] + "T00:00:00Z" | fromdateiso8601)) / 86400 <= $max)
+        | ((now - (.date[0:10] + "T00:00:00Z" | fromdateiso8601)) / 86400) as $age
+        | select($age >= 0 and $age <= $max)
         | .score' 2>/dev/null \
     || true
 }
@@ -122,7 +125,7 @@ check_unscored() {
   if map_has SCORECARD_UNSCORED "$1"; then
     excuse "UNSCORED '$1' (github.com/$2) has no usable Scorecard result. Reason: $(map_get SCORECARD_UNSCORED "$1")"
   else
-    fail "Package '$1' (github.com/$2) has no usable OpenSSF Scorecard result: none, no score from 0 to 10, or older than ${MAX_AGE_DAYS} days. Find a scored alternative, or add an entry to SCORECARD_UNSCORED in scorecard-hardfail.sh with a documented rationale."
+    fail "Package '$1' (github.com/$2) has no usable OpenSSF Scorecard result: a failed request, no result, no score from 0 to 10, or a date outside the last ${MAX_AGE_DAYS} days. Find a scored alternative, or add an entry to SCORECARD_UNSCORED in scorecard-hardfail.sh with a documented rationale."
   fi
 }
 

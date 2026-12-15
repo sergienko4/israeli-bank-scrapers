@@ -13,9 +13,10 @@
  *   SHF-1  a package is scored through its reviewed repository alone: the
  *          gate asks the Scorecard API for that repository and nothing else,
  *          and a package with no reviewed repository fails without a request
- *   SHF-2  a result counts only when the reply is one document with a score
- *          from 0 to 10, dated within the last year; any other reply fails,
- *          unless the package is excused as unscored
+ *   SHF-2  a result counts only when the request succeeds and the reply is
+ *          one document with a score from 0 to 10, dated within the last
+ *          year; anything else fails, unless the package is excused as
+ *          unscored
  *   SHF-3  a score below the threshold fails, and an exception excuses its
  *          own kind only: a package excused as unscored still fails on a
  *          low score, one accepted at a low score still fails without a
@@ -76,6 +77,9 @@ const LAST_YEAR = daysAgo(360);
 /** Just over a year back: stale. */
 const STALE = daysAgo(370);
 
+/** Two days ahead: still in the future when a run crosses midnight. */
+const FUTURE = daysAgo(-2);
+
 const JINJA = 'pallets/jinja';
 const ZENSICAL = 'zensical/zensical';
 const JINJA_LOCK = 'jinja2==3.1.6\n';
@@ -84,7 +88,8 @@ const ZENSICAL_LOCK = 'zensical==0.1.2\n';
 /**
  * `curl` stub. Logs the URL, its last argument, then serves
  * `$STUB_REPLIES/<owner>_<repo>.json`; without that file it exits 22, as
- * `curl -f` does on a 404.
+ * `curl -f` does on a 404. With `<owner>_<repo>.fail` beside it, it exits 28
+ * after the reply, as a request that times out once the reply is in does.
  */
 const CURL_STUB = [
   '#!/bin/sh',
@@ -93,6 +98,7 @@ const CURL_STUB = [
   'name=$(printf "%s" "$url" | sed "s|.*/github.com/||; s|/|_|")',
   '[ -f "$STUB_REPLIES/$name.json" ] || exit 22',
   'cat "$STUB_REPLIES/$name.json"',
+  '[ ! -f "$STUB_REPLIES/$name.fail" ] || exit 28',
 ].join('\n');
 
 /** The API's reply for each repository; a repository without one is a 404. */
@@ -102,6 +108,8 @@ type Replies = Readonly<Record<string, string>>;
 interface IGateInput {
   readonly requirements?: string;
   readonly replies: Replies;
+  /** Repositories whose request fails after their whole reply is served. */
+  readonly failedRequests?: readonly string[];
   /** A package to accept at a low score; the committed gate accepts none. */
   readonly accepted?: string;
 }
@@ -199,6 +207,12 @@ const SHF2_ROWS: readonly IScenario[] = [
     expected: FAILED,
   },
   {
+    label: 'a result dated in the future',
+    requirements: JINJA_LOCK,
+    replies: { [JINJA]: resultFor(JINJA, 5.9, FUTURE) },
+    expected: FAILED,
+  },
+  {
     label: 'two results in one reply',
     requirements: JINJA_LOCK,
     replies: { [JINJA]: resultFor(JINJA, 5.9, TODAY) + resultFor(JINJA, 1.2, TODAY) },
@@ -208,6 +222,13 @@ const SHF2_ROWS: readonly IScenario[] = [
     label: 'a reply that is not JSON',
     requirements: JINJA_LOCK,
     replies: { [JINJA]: '<html>Service Unavailable</html>' },
+    expected: FAILED,
+  },
+  {
+    label: 'a whole reply from a request that then fails',
+    requirements: JINJA_LOCK,
+    replies: { [JINJA]: resultFor(JINJA, 5.9, TODAY) },
+    failedRequests: [JINJA],
     expected: FAILED,
   },
   {
@@ -311,6 +332,20 @@ function storeReplies(dir: string, replies: Replies): number {
 }
 
 /**
+ * Make the stub fail each repository's request after serving its reply.
+ * @param dir - The stub's directory.
+ * @param repos - The repositories.
+ * @returns How many were marked.
+ */
+function storeFailures(dir: string, repos: readonly string[]): number {
+  for (const repo of repos) {
+    const file = join(dir, `${repo.replace('/', '_')}.fail`);
+    writeFileSync(file, '');
+  }
+  return repos.length;
+}
+
+/**
  * The environment a run sees: the stub first on `PATH`, plus the gate's input.
  * @param dir - Directory holding the stub and its replies.
  * @param requirements - Path the gate reads packages from.
@@ -378,6 +413,7 @@ function gateFor(dir: string, accepted?: string): string {
 function runGateIn(dir: string, input: IGateInput): IGateRun {
   installCurlStub(dir);
   storeReplies(dir, input.replies);
+  storeFailures(dir, input.failedRequests ?? []);
   const requirements = join(dir, 'requirements.txt');
   if (input.requirements !== undefined) writeFileSync(requirements, input.requirements);
   const gate = gateFor(dir, input.accepted);
