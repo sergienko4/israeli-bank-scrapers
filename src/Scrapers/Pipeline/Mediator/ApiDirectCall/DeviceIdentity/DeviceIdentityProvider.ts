@@ -16,7 +16,7 @@ import type {
   IDeviceIdentityConfig,
   IWarmStartConfig,
 } from '../ConfigContracts/index.js';
-import { decodeWarmBundle } from '../Flow/WarmCarryBundle.js';
+import OPEN_WARM_BUNDLE from '../Flow/WarmBundleOpen.js';
 import type {
   IDeviceIdentityProvider,
   IDeviceProfile,
@@ -38,8 +38,8 @@ const SEED_CHARS = 16;
 /** The credential-enrichment result the pipeline builder consumes. */
 type Enriched = Procedure<ScraperCredentials>;
 
-/** The expectation argument the carry-bundle decoder takes. */
-type WarmExpectation = Parameters<typeof decodeWarmBundle>[1];
+/** The expectation argument the carry-bundle opener takes. */
+type WarmExpectation = Parameters<typeof OPEN_WARM_BUNDLE>[1];
 
 /** One resolved device-identity runtime: config, format and warm start. */
 interface IRuntime {
@@ -121,7 +121,8 @@ function expectationOf(source: IWarmTokenSource): WarmExpectation {
 }
 
 /**
- * Read the seed a carry-bundle token already holds.
+ * Read the seed a carry-bundle token already holds. The warm-start restore
+ * later in the run reuses this open of the token.
  * @param source - Warm token, its config and the seed slot.
  * @returns The seed, or '' when the token is absent or unusable.
  */
@@ -129,7 +130,7 @@ async function carriedSeed(source: IWarmTokenSource): Promise<string> {
   const token = suppliedValue(source.credentials, source.warmStart.credsField);
   if (token === '') return '';
   const expected = expectationOf(source);
-  const decoded = await decodeWarmBundle(token, expected);
+  const decoded = await OPEN_WARM_BUNDLE(token, expected);
   return isOk(decoded) ? decoded.value.carry[source.seedSlot] : '';
 }
 

@@ -23,7 +23,9 @@ run returns a `TIMEOUT` failure with the fixed message `scrape aborted`; the
 phase that was running is never re-run, which matters because the auth phase can
 send an SMS OTP. `failedPhase` applies the same precedence when a phase fails or
 throws after cancellation, so the abort verdict is never replaced by the
-phase's own error.
+phase's own error. The message has one declaration, `RUN_ABORT_MESSAGE` in
+`Types/CallbackDeadline.ts`, which the reducer, the warm-token strategy, the
+OTP pre-hook and the callback deadline all use.
 
 Credential enrichment runs inside the same run, before the first phase, so the
 deadline counts it. `enrichInRun` calls `abortRefusal`, the reducer's check,

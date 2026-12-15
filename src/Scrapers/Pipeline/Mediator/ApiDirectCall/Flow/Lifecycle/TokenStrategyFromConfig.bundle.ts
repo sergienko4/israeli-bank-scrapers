@@ -10,9 +10,9 @@ import { ScraperErrorTypes } from '../../../../../Base/ErrorTypes.js';
 import type { Procedure } from '../../../../Types/Procedure.js';
 import { fail, isOk, succeed } from '../../../../Types/Procedure.js';
 import type { ICarryBundleWarmStart } from '../../ConfigContracts/index.js';
+import OPEN_WARM_BUNDLE from '../WarmBundleOpen.js';
 import {
   type BundleCarry,
-  decodeWarmBundle,
   encodeWarmBundle,
   type IWarmBundle,
   WARM_BUNDLE_REJECTIONS,
@@ -50,7 +50,7 @@ function accountValues(args: IWarmRunArgs, bundle: ICarryBundleWarmStart): reado
 }
 
 /** What a stored bundle is checked against. */
-type BundleExpectation = Parameters<typeof decodeWarmBundle>[1];
+type BundleExpectation = Parameters<typeof OPEN_WARM_BUNDLE>[1];
 /** Who a new bundle belongs to. */
 type BundleIdentity = Parameters<typeof encodeWarmBundle>[0];
 
@@ -66,13 +66,14 @@ function bundleExpectation(args: IBundleRestoreArgs): BundleExpectation {
 }
 
 /**
- * Open a stored bundle for this run's provider, accounts and slots.
+ * Open a stored bundle for this run's provider, accounts and slots, reusing
+ * an equal open earlier in the run (device identity reads its seed first).
  * @param args - Run, carry-bundle warm start and stored token.
  * @returns The bundle, or the rejection.
  */
 function openStoredBundle(args: IBundleRestoreArgs): Promise<Procedure<IWarmBundle>> {
   const expected = bundleExpectation(args);
-  return decodeWarmBundle(args.stored, expected);
+  return OPEN_WARM_BUNDLE(args.stored, expected);
 }
 
 /**

@@ -6,6 +6,7 @@
 
 import { ScraperErrorTypes } from '../../../../../Base/ErrorTypes.js';
 import { getDebug } from '../../../../Logging/Debug.js';
+import { RUN_ABORT_MESSAGE } from '../../../../Types/CallbackDeadline.js';
 import type { Procedure } from '../../../../Types/Procedure.js';
 import { fail, isOk, succeed } from '../../../../Types/Procedure.js';
 import { isRunAborted } from '../../../../Types/RunScope.js';
@@ -32,9 +33,6 @@ import {
 } from './TokenStrategyFromConfig.warm.js';
 
 const LOG = getDebug(import.meta.url);
-
-/** The fixed failure message of a cancelled run. */
-const RUN_ABORT_MESSAGE = 'scrape aborted';
 
 /**
  * Build IRunSmsOtpArgs payload from IRunFlowArgs (passthrough).

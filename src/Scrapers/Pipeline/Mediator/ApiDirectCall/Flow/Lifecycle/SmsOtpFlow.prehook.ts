@@ -11,6 +11,7 @@
  */
 
 import { ScraperErrorTypes } from '../../../../../Base/ErrorTypes.js';
+import { RUN_ABORT_MESSAGE } from '../../../../Types/CallbackDeadline.js';
 import { toError } from '../../../../Types/ErrorUtils.js';
 import type { Procedure } from '../../../../Types/Procedure.js';
 import { fail, isOk, succeed } from '../../../../Types/Procedure.js';
@@ -27,7 +28,6 @@ type PreHookRetriever = (hint: string) => Promise<unknown>;
 
 const CARRY_PREFIX = 'carry.';
 const OTP_TIMEOUT_MESSAGE = 'OTP timeout — code not received';
-const RUN_ABORT_MESSAGE = 'scrape aborted';
 
 /**
  * Build the missing-fn failure used by the resolver.

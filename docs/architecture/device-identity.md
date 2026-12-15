@@ -69,8 +69,10 @@ The bank config carries only data. The `deviceIdentity` contract lives in
 The contracts are `IDeviceIdentityProvider`, `IDeviceSignatureFormat`,
 `IDeviceProfile` and `IDeviceNetwork`. `createDeviceIdentityProvider`,
 `deviceIdentityEnricherOf` and `readHostProfile` wire the production adapters;
-`CredentialEnricher` is the builder seam they fill. The token codec is
-`decodeWarmBundle` from `Flow/WarmCarryBundle.ts`.
+`CredentialEnricher` is the builder seam they fill. The provider opens the
+token through `OPEN_WARM_BUNDLE` (`Flow/WarmBundleOpen.ts`), which wraps the
+codec `decodeWarmBundle` from `Flow/WarmCarryBundle.ts`; the warm-start restore
+later in the run reuses that open, so a warm run derives the token's key once.
 
 ## Adding another bank
 

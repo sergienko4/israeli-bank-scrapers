@@ -349,6 +349,18 @@ choose the memory a check spends. A keyed token with no `k`, minted before the
 cost was recorded, is checked at 2^14 and replaced at 2^17 on the next
 publish.
 
+A run pays a check's derivation once; publishing the next token runs its own.
+Device identity reads its seed from the stored token, then the restore opens
+the same token; both open it through `OPEN_WARM_BUNDLE`
+(`Flow/WarmBundleOpen.ts`), which `createWarmBundleMemo`
+(`Flow/WarmBundleRunMemo.ts`) builds around `decodeWarmBundle`. An open of the
+same token under an equal expectation gets what the run's earlier decode gave,
+a bundle or a refusal; any other open decodes afresh and replaces the kept
+decode. A decode that threw rejects its own open and is never reused: the
+first open that waited on it, or comes later, decodes afresh, and the other
+waiters join that retry. Every open receives its own copy of the bundle, and
+outside a run nothing is kept.
+
 Each kind's ops take an `IWarmRunArgs` (config, bus and creds): `restoreJar` and `exportJar` (`TokenStrategyFromConfig.jar.ts`), and `restoreBundle` and `exportBundle` (`TokenStrategyFromConfig.bundle.ts`). A restore returns a `WarmRestore`, which resolves to the `WarmCarry` starting carry or to `false` when the cold login runs; an export returns a `WarmPublish`, which resolves to the next token or to `''` for none. Both skip a token through `skipWarmRestore` and publish through `publishWithin`, which applies `maxTokenChars`. The build rules read either bound kind through `boundWarmOf`, which returns a `BoundWarmStart` (a cookie-jar or carry-bundle config) or `false`, and check cookie domains through `hasCookieDomains` (`Core/Builder/ApiDirectRuleInput.ts`).
 
 The bundle's ops:
