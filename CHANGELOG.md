@@ -1,5 +1,24 @@
 # Changelog
 
+## [10.1.2](https://github.com/sergienko4/israeli-bank-scrapers/compare/v10.1.1...v10.1.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **currency:** map currency symbols to ISO codes ([#940](https://github.com/sergienko4/israeli-bank-scrapers/issues/940)) ([80161ac](https://github.com/sergienko4/israeli-bank-scrapers/commit/80161accfea4696aab0d34ba1ef7b32aa1236d64)), closes [#931](https://github.com/sergienko4/israeli-bank-scrapers/issues/931)
+* **fetch:** refuse redirects by default ([#916](https://github.com/sergienko4/israeli-bank-scrapers/issues/916)) ([f08748c](https://github.com/sergienko4/israeli-bank-scrapers/commit/f08748c8d88fedcc9a900975ad4910312231b478))
+* **pipeline:** bound scrapes and hide bank text ([#923](https://github.com/sergienko4/israeli-bank-scrapers/issues/923)) ([1b207d0](https://github.com/sergienko4/israeli-bank-scrapers/commit/1b207d02a02e1badd74d44786113ca73378a6e30))
+* **pipeline:** raise warm-token tag scrypt cost ([#924](https://github.com/sergienko4/israeli-bank-scrapers/issues/924)) ([dc1434f](https://github.com/sergienko4/israeli-bank-scrapers/commit/dc1434f803bba34b08f6d1b3be625d2982c9ec57))
+* **pipeline:** transport, balance and token fixes ([#930](https://github.com/sergienko4/israeli-bank-scrapers/issues/930)) ([b5912cc](https://github.com/sergienko4/israeli-bank-scrapers/commit/b5912cc9040724bdfd05950cd71b36af7399acab))
+* Treat dropped diff blocks as incomplete coverage ([#897](https://github.com/sergienko4/israeli-bank-scrapers/issues/897)) ([b25ca2c](https://github.com/sergienko4/israeli-bank-scrapers/commit/b25ca2c232cc88349ed2cc44824a1a8c0bb2e793))
+* Treat Titan empty window as no rows ([#912](https://github.com/sergienko4/israeli-bank-scrapers/issues/912)) ([8962eeb](https://github.com/sergienko4/israeli-bank-scrapers/commit/8962eeb4c970c32ea0146bd3acd4663f475f62e3))
+* **visacal:** map billed amount to chargedAmount ([#938](https://github.com/sergienko4/israeli-bank-scrapers/issues/938)) ([a272e2d](https://github.com/sergienko4/israeli-bank-scrapers/commit/a272e2de68d29bd70cb94b7c3aa392e14cb34a5b)), closes [#931](https://github.com/sergienko4/israeli-bank-scrapers/issues/931)
+
+
+### Performance Improvements
+
+* **pipeline:** decode a warm bundle once per run ([#932](https://github.com/sergienko4/israeli-bank-scrapers/issues/932)) ([4a54455](https://github.com/sergienko4/israeli-bank-scrapers/commit/4a54455bed809732337e601d38e9b8cc3e5268e4))
+
 ## [10.1.1](https://github.com/sergienko4/israeli-bank-scrapers/compare/v10.1.0...v10.1.1) (2026-11-21)
 
 
