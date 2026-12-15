@@ -72,7 +72,10 @@ export function loadKey(
 ): string;
 
 /**
- * What a run does with its key.
+ * What a run does with its key. A falsy key is `'missing'` if one is
+ * required, else `'skip'`. Any other key that is not a string is a
+ * `'mismatch'` without being hashed, as hashing it throws an error that
+ * echoes it.
  *
  * @param key - The loaded key, or `''`.
  * @param keyCheck - The list's key-check digest.
@@ -84,17 +87,22 @@ export function keyVerdict(key: string, keyCheck: string, required: boolean): Ke
 /**
  * A value's new list entry, made only under the key the list was made with.
  *
- * An entry made under no key, or under another key, is a valid digest that
- * no scan matches, so the key must first match the list's key-check line.
+ * The value is checked before anything is read or hashed: hashing a
+ * non-string throws an error that echoes it, and no scanned token is shorter
+ * than 3 characters, so a shorter value never matches. The spaces around a
+ * value do not count toward the 3, as spaces are not PII. Then the key must
+ * match the list's key-check line: an entry made under no key, or under
+ * another key, is a valid digest that no scan matches.
  *
  * @param key - The loaded key, or `''`.
- * @param value - The value to list.
+ * @param value - The value to list: a string of 3 or more characters, not
+ *   counting the spaces around it.
  * @param listFile - The list the key must match; defaults to the committed
  *   one.
  * @returns The entry's digest.
- * @throws When the list cannot be read, or the key is missing or does not
- *   match the key-check line; the message names neither the key nor the
- *   value.
+ * @throws When the value is not such a string, the list cannot be read, or
+ *   the key is missing or does not match the key-check line; the message
+ *   names neither the key nor the value.
  */
 export function newEntry(key: string, value: string, listFile?: string): string;
 

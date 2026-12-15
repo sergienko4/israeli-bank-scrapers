@@ -643,16 +643,25 @@ jobs:
   # not a step of `Static checks`: that job restores the npm and pip
   # caches. It installs nothing; the scan needs only git and Node.
   #
-  # A fork or Dependabot PR gets no secret, so the scan warns and skips
-  # there. On any other PR a missing or wrong key fails the job.
+  # The key reaches a run only once the maintainer approves the
+  # environment, so on a PR from a branch of this repository the job,
+  # and Validate after it, waits for that approval; a missing or wrong
+  # key then fails the job. A fork or Dependabot PR gets no secret, so
+  # the job is skipped there, which Validate passes; a commit the
+  # maintainer pushes onto such a PR is scanned only by the hook.
+  # SecretJobEnvironmentGate [SJE-3] pins the condition.
   #
-  # Required repo setup: the `pii-denylist` environment, without
-  # reviewers, holding the PII_DENYLIST_KEY secret.
+  # Required repo setup: the `pii-denylist` environment, with the
+  # maintainer as its required reviewer, holding the PII_DENYLIST_KEY
+  # secret.
   # ──────────────────────────────────────────────────────────────
   pii-scan:
     name: PII denylist scan
     needs: changes
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     environment:
       name: pii-denylist
@@ -675,7 +684,7 @@ jobs:
         env:
           BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           PII_DENYLIST_KEY: ${{ secrets.PII_DENYLIST_KEY }}
-          PII_DENYLIST_KEY_REQUIRED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
+          PII_DENYLIST_KEY_REQUIRED: 'true'
         run: npm run lint:pii-staged
 
   # ──────────────────────────────────────────────────────────────
@@ -1155,9 +1164,13 @@ jobs:
   #   parallel jobs is skipped (e.g. docs-only PR → unit-tests is
   #   skipped, and `skipped` is an allowed result here).
   #
-  #   Verify step fails the aggregator when ANY needed job reports
-  #   `failure` or `cancelled`. `skipped` and `success` both pass —
-  #   skipping is the legitimate outcome for src=false short-circuits.
+  #   Verify step fails the aggregator when ANY needed job reports a
+  #   result other than `success` or `skipped`, bar a bash 3.2 leg that
+  #   never ran (below). GitHub reports more than `failure` and
+  #   `cancelled`: a job that never got a runner once reported
+  #   `abandoned`, which passed as green. Such a PR waits until that job
+  #   is re-run. `skipped` passes, as the legitimate outcome for
+  #   src=false short-circuits.
   #
   #   The bash 3.2 leg is optional. macOS runners are scarce, and a
   #   leg that no runner picks up is reported `abandoned` or
@@ -1222,9 +1235,9 @@ jobs:
               echo "::warning::$MACOS_JOB never got a runner, so bash 3.2 went unchecked in this run"
               ;;
           esac
-          FAILED=$(echo "$NEEDS_JSON" | jq -r --arg excused "$EXCUSED" 'to_entries | map(select(.key != $excused and (.value.result == "failure" or .value.result == "cancelled"))) | map(.key) | join(",")')
+          FAILED=$(echo "$NEEDS_JSON" | jq -r --arg excused "$EXCUSED" 'to_entries | map(select(.key != $excused and .value.result != "success" and .value.result != "skipped")) | map(.key) | join(",")')
           if [ -n "$FAILED" ]; then
-            echo "::error::Validate gate FAILED — these jobs reported failure or cancelled: $FAILED"
+            echo "::error::Validate gate FAILED — these jobs reported neither success nor skipped: $FAILED"
             exit 1
           fi
           echo "✅ All parallel validate gates green (success or skipped)."
@@ -1305,10 +1318,11 @@ jobs:
   # ──────────────────────────────────────────────────────────────
   # DNS Preflight — Israeli bank resolution sanity check.
   #
-  # Runs automatically on every PR push (NO approval gate) so the
-  # reviewer can see whether the runner can reach Israeli bank
-  # authoritative DNS BEFORE clicking the expensive E2E Real A
-  # approval. Mirrors the resolv.conf override + fail-loud warmup
+  # Has no approval gate of its own: it runs once `validate` passes,
+  # which on a PR first waits for the maintainer to approve the PII
+  # scan. The reviewer can then see whether the runner can reach
+  # Israeli bank authoritative DNS BEFORE clicking the expensive E2E
+  # Real A approval. Mirrors the resolv.conf override + fail-loud warmup
   # baked into the Real A and Real B jobs themselves; if this job
   # is RED, those jobs will also fail at their DNS step.
   #

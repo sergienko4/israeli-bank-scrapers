@@ -14,6 +14,9 @@ on:
       - '.github/actions/**'
       # The auditor's own lock: a version bump must run the scan it changes.
       - '.github/zizmor/**'
+      # Scanned below, so a Dependabot config edit meets zizmor's Dependabot
+      # audits before it merges.
+      - '.github/dependabot.yml'
   workflow_dispatch:
 
 permissions: {}
@@ -50,20 +53,24 @@ jobs:
         # validates our `$/` syntax.
         run: 'pip install --require-hashes --only-binary=:all: -r .github/zizmor/requirements.txt'
 
-      - name: Run zizmor on every workflow and action file
+      - name: Run zizmor on the workflows, actions and Dependabot config
         run: |
           set -euo pipefail
-          # Both paths. The `pull_request` trigger above already watches
-          # `.github/actions/**`, but the scan itself only covered
-          # `.github/workflows`, so composite actions were never audited.
-          # That blind spot hid two `self-repository` findings in
+          # Every input the gate below scans. The scan once covered only
+          # `.github/workflows`, although the `pull_request` trigger above
+          # also watches `.github/actions/**`, so composite actions were never
+          # audited. That blind spot hid two `self-repository` findings in
           # setup-test-runner until a manual scan surfaced them.
+          # `.github/dependabot.yml` is here for zizmor's Dependabot audits.
+          # They do not guard the 7-day cooldown on every entry: 1.30.0's
+          # `dependabot-cooldown` stops at the first entry that passes, so
+          # DependabotCooldown.test.ts pins that floor.
           #
           # This invocation exists to produce the SARIF, not to gate: zizmor
           # documents that `--format sarif` disables its finding exit codes
           # (11+), so it returns 0 no matter what it finds. The gate step
           # below is what actually fails the build.
-          zizmor --format sarif .github/workflows .github/actions > zizmor.sarif
+          zizmor --format sarif .github/workflows .github/actions .github/dependabot.yml > zizmor.sarif
 
       - name: Check the SARIF was actually produced
         id: sarif
@@ -111,4 +118,4 @@ jobs:
           # false positives, so it has to be able to fail a build. No
           # `--min-severity`: findings are suppressed deliberately and
           # in-file, with a reason, not by raising a global threshold.
-          zizmor --format plain .github/workflows .github/actions
+          zizmor --format plain .github/workflows .github/actions .github/dependabot.yml

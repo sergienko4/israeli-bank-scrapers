@@ -7,6 +7,7 @@ source-files:
   - scripts/dev-tooling/probe-in-container.sh
   - scripts/dev-tooling/watch.mjs
   - .github/workflows/dependabot-auto-merge.yml
+  - src/Tests/Policy/DependabotCooldown.test.ts
 ---
 
 # Dependency updates
@@ -22,6 +23,24 @@ lands in the first group it matches, so a group only claims what no earlier
 group took.
 Every group that overlaps a later one also lists the overlap in the later
 group's `exclude-patterns`, so the split does not depend on group order.
+
+## Cooldown
+
+Every entry sets `cooldown: default-days: 7`, so a version update proposes
+only the newest release that is at least 7 days old (GitHub's default is 3).
+That gives a registry time to pull a compromised or broken release before it
+reaches a pull request. Security updates do not wait.
+
+`src/Tests/Policy/DependabotCooldown.test.ts` fails when any entry's cooldown
+is missing, waits under 7 days (in `default-days` or a `semver-*-days` rule),
+or is narrowed by `include` or `exclude`, so some packages skip the 7-day wait.
+The Unit tests job runs it on every pull request that edits
+`.github/dependabot.yml`.
+
+zizmor's `dependabot-cooldown` audit also reads the file
+([Code scanning](code-scanning.md#why-zizmor-decides)), but it is not the
+guard: 1.30.0 stops at the first entry that passes, so it misses a short
+cooldown on a later entry.
 
 ## npm groups
 
@@ -72,7 +91,9 @@ which:
 1. reads the `lint-tooling` patterns from `.github/dependabot.yml` and takes
    every devDependency they match;
 2. finds the newest stable release with the locked major of each one, as
-   Dependabot's minor and patch updates do;
+   Dependabot's minor and patch updates do, but with no
+   [cooldown](#cooldown), so it probes a release days before Dependabot can
+   propose it;
 3. installs those releases into `node_modules` without touching
    `package.json` or the lockfile (`npm install --no-save --ignore-scripts`),
    and checks with `npm ls` that each one is what got installed;
@@ -165,9 +186,9 @@ GitHub's **Update branch** button rather than `@dependabot rebase`.
 - **The approval.** `dependabot-auto-merge.yml` approves and enables
   auto-merge when a Dependabot pull request opens, but `main` requires a
   code owner's approval, and a rebase dismisses earlier approvals.
-- **Releases after the watch, and late runs.** A release published between
-  the watch at 03:17 UTC and Dependabot's run at 07:00 UTC is not probed
-  before the update opens, nor is anything on a day GitHub delays the watch
-  past 07:00 UTC or drops it.
+- **Releases the watch never saw.** The watch probes only the newest
+  release, once a day. A release replaced before the next run, or while
+  GitHub dropped the runs, is never probed, yet the cooldown can propose it
+  once it is 7 days old if its replacement is not.
 - **Majors.** `lint-tooling` takes minor and patch updates. A major arrives
   as a pull request of its own, and the watch does not probe it.

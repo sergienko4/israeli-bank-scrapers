@@ -105,10 +105,15 @@ function loadKey(env, keyFile = KEY_FILE) {
   return fs.readFileSync(keyFile, 'utf8').trim();
 }
 
-/** What a run does with its key: 'scan', 'skip', 'missing' or 'mismatch'. */
+/**
+ * What a run does with its key: 'scan', 'skip', 'missing' or 'mismatch'. A
+ * falsy key is 'missing' if one is required, else 'skip'. Any other key that
+ * is not a string is a 'mismatch' without being hashed, as hashing it throws
+ * an error that echoes it.
+ */
 function keyVerdict(key, keyCheck, required) {
   if (!key) return required ? 'missing' : 'skip';
-  return keyCheckDigest(key) === keyCheck ? 'scan' : 'mismatch';
+  return typeof key === 'string' && keyCheckDigest(key) === keyCheck ? 'scan' : 'mismatch';
 }
 
 const NO_KEY = `no key in PII_DENYLIST_KEY or ${KEY_FILE_SHOWN}`;
@@ -116,18 +121,40 @@ const KEY_MISMATCH = `the key does not match the key-check line of ${DENYLIST_NA
 const LIST_UNREADABLE =
   `${DENYLIST_NAME} needs a digest, a single key-check line, and only comments besides`;
 
-/** Why no entry is made, by what the list and the key showed. */
-const NO_ENTRY = { unreadable: LIST_UNREADABLE, missing: NO_KEY, mismatch: KEY_MISMATCH };
+const VALUE_UNLISTABLE =
+  'the value must be a string of three or more characters, not counting the spaces around it';
+
+/** Why no entry is made, by what the value, the list and the key showed. */
+const NO_ENTRY = {
+  unlistable: VALUE_UNLISTABLE,
+  unreadable: LIST_UNREADABLE,
+  missing: NO_KEY,
+  mismatch: KEY_MISMATCH,
+};
+
+/** The fewest characters a scanned token has: a quoted string's inside (`QUOTED`). */
+const MIN_TOKEN_CHARS = 3;
+
+/** Whether a value is a string as long as the shortest token, the spaces around it aside. */
+const isListable = (value) => typeof value === 'string' && value.trim().length >= MIN_TOKEN_CHARS;
+
+/** What the list says of a key: 'scan', 'unreadable', 'missing' or 'mismatch'. */
+function listVerdict(key, listFile) {
+  const list = parseDenylist(fs.readFileSync(listFile, 'utf8'));
+  return list === null ? 'unreadable' : keyVerdict(key, list.keyCheck, true);
+}
 
 /**
- * A value's new list entry. One made under no key, or under a key the list
- * was not made with, is a valid digest that no scan matches, so the key must
- * first match the list's key-check line. A refusal names neither the key nor
- * the value.
+ * A value's new list entry. The value is checked before anything is read or
+ * hashed: hashing a non-string throws an error that echoes it, and no scanned
+ * token is shorter than 3 characters, so a shorter value never matches. The
+ * spaces around a value do not count toward the 3, as spaces are not PII.
+ * Then the key must match the list's key-check line: an entry made under no
+ * key, or under a key the list was not made with, is a valid digest that no
+ * scan matches. A refusal names neither the key nor the value.
  */
 function newEntry(key, value, listFile = DENYLIST_FILE) {
-  const list = parseDenylist(fs.readFileSync(listFile, 'utf8'));
-  const verdict = list === null ? 'unreadable' : keyVerdict(key, list.keyCheck, true);
+  const verdict = isListable(value) ? listVerdict(key, listFile) : 'unlistable';
   if (verdict !== 'scan') throw new Error(`pii-denylist: no entry made — ${NO_ENTRY[verdict]}.`);
   return listedDigest(key, value);
 }

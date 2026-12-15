@@ -23,10 +23,12 @@
  * <p>An added line can itself open with `++`, so a detection case pins that
  * such a line is scanned as content and never taken for a file's header.
  *
- * <p>An entry made under no key, or under a stale one, is a valid digest that
- * no scan matches, so the entry cases pin that one is made only under the
- * list's key, that the scan then blocks its value, and that a refusal names
- * neither the key nor the value.
+ * <p>An entry made for a value no scan reads as a token, under no key, or
+ * under a stale one, is a valid digest that no scan matches, so the entry
+ * cases pin that one is made only for a string of 3 or more characters, not
+ * counting the spaces around it, and only under the list's key, that the scan
+ * then blocks its value, and that a refusal names neither the key nor the
+ * value.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -85,9 +87,13 @@ const FAKE_NEW_VALUE = 'synthetic-new-value-0001';
 /** A list made under the test key. */
 const TEST_LIST = [KEY_CHECK_LINE, `${FAKE_DIGEST}  # card-x`];
 
+/** A number in the key's place, as when the two arguments are swapped. */
+const NUMBER_KEY = 987654321;
+
 /** A call that must make no entry, and the reason its refusal names. */
 interface IRefusalCase {
   readonly name: string;
+  /** Typed `string` to reach the runtime check; one is deliberately a number. */
   readonly key: string;
   readonly lines: readonly string[];
   readonly reason: string;
@@ -107,6 +113,28 @@ const REFUSAL_CASES: readonly IRefusalCase[] = [
     lines: [FAKE_DIGEST],
     reason: 'needs a digest, a single key-check line',
   },
+  {
+    name: 'a key that is not a string',
+    key: NUMBER_KEY as unknown as string,
+    lines: TEST_LIST,
+    reason: 'the key does not match the key-check line',
+  },
+];
+
+/** A value `newEntry` must refuse: not a string, or under 3 characters once trimmed. */
+interface IUnlistableCase {
+  readonly name: string;
+  /** Typed `string` to reach the runtime check; some are deliberately not strings. */
+  readonly value: string;
+}
+
+const UNLISTABLE_CASES: readonly IUnlistableCase[] = [
+  { name: 'a number', value: 123456789 as unknown as string },
+  { name: 'null', value: null as unknown as string },
+  { name: 'an empty string', value: '' },
+  { name: 'only spaces', value: '   ' },
+  { name: 'two characters', value: '12' },
+  { name: 'two characters inside spaces', value: ' 12 ' },
 ];
 
 /** A key and a list's key-check line, and what a run does with them. */
@@ -322,7 +350,7 @@ describe('check-staged-pii — new entry', () => {
       const refusal = withList(lines, listFile =>
         refusalOf(() => newEntry(key, FAKE_NEW_VALUE, listFile)),
       );
-      const shown = [TEST_KEY, OTHER_KEY, FAKE_NEW_VALUE].filter(secret =>
+      const shown = [TEST_KEY, OTHER_KEY, FAKE_NEW_VALUE, String(NUMBER_KEY)].filter(secret =>
         refusal.includes(secret),
       );
       expect(refusal).toContain(reason);
@@ -343,5 +371,25 @@ describe('check-staged-pii — new entry', () => {
     const diff = oneLineDiff('src/e.test.ts', `const card = '${FAKE_NEW_VALUE}';`);
     const offending = findOffendingFiles(isListed, diff);
     expect(offending).toEqual(['src/e.test.ts']);
+  });
+
+  it.each(UNLISTABLE_CASES)(
+    '[PII-17] makes no entry for $name, and the refusal carries no digit',
+    ({ value }) => {
+      const refusal = withList(TEST_LIST, listFile =>
+        refusalOf(() => newEntry(TEST_KEY, value, listFile)),
+      );
+      expect(refusal).toContain('the value must be a string of three or more characters');
+      expect(refusal).not.toMatch(/\d/);
+    },
+  );
+
+  it('[PII-18] lists a value of three characters, spaces around it or not, as before', () => {
+    const values = ['123', ' 123 '];
+    const entries = values.map(value =>
+      withList(TEST_LIST, listFile => newEntry(TEST_KEY, value, listFile)),
+    );
+    const digests = values.map(value => listedDigest(TEST_KEY, value));
+    expect(entries).toEqual(digests);
   });
 });

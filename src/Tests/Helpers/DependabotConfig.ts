@@ -26,9 +26,20 @@ interface IDependabotGroup {
   readonly 'update-types'?: readonly string[];
 }
 
+/** An entry's `cooldown`: how many days a version update waits, and for which packages. */
+interface IDependabotCooldown {
+  readonly 'default-days'?: number;
+  readonly 'semver-major-days'?: number;
+  readonly 'semver-minor-days'?: number;
+  readonly 'semver-patch-days'?: number;
+  readonly include?: readonly string[];
+  readonly exclude?: readonly string[];
+}
+
 interface IDependabotUpdate {
   readonly 'package-ecosystem': string;
   readonly directory: string;
+  readonly cooldown?: IDependabotCooldown;
   readonly groups?: Readonly<Record<string, IDependabotGroup>>;
 }
 
@@ -50,12 +61,21 @@ function loadDependabot(): IDependabotDoc {
 }
 
 /**
+ * Every update entry, in file order.
+ *
+ * @returns Each entry, or an empty list when the file is absent.
+ */
+function dependabotUpdates(): readonly IDependabotUpdate[] {
+  return loadDependabot().updates ?? [];
+}
+
+/**
  * Groups declared on the root npm entry, keyed by group name.
  *
  * @returns Every npm group, or an empty map when the entry is missing.
  */
 function npmGroupMap(): Readonly<Record<string, IDependabotGroup>> {
-  const updates = loadDependabot().updates ?? [];
+  const updates = dependabotUpdates();
   const npm = updates.find(item => item['package-ecosystem'] === 'npm' && item.directory === '/');
   return npm?.groups ?? {};
 }
@@ -68,11 +88,11 @@ function npmGroupMap(): Readonly<Record<string, IDependabotGroup>> {
  * @returns True when a matching update entry exists.
  */
 function hasUpdate(ecosystem: string, directory: string): boolean {
-  const updates = loadDependabot().updates ?? [];
+  const updates = dependabotUpdates();
   return updates.some(
     item => item['package-ecosystem'] === ecosystem && item.directory === directory,
   );
 }
 
-export type { IDependabotGroup };
-export { hasUpdate, npmGroupMap };
+export type { IDependabotCooldown, IDependabotGroup, IDependabotUpdate };
+export { dependabotUpdates, hasUpdate, npmGroupMap };

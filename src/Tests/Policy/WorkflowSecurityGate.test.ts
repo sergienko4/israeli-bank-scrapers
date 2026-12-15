@@ -35,7 +35,9 @@
  *   <li>the pin is at least the release whose default policy requires
  *       hash-pinning on every action;</li>
  *   <li>the scan still covers composite actions, a blind spot that once
- *       hid two real findings.</li>
+ *       hid two real findings;</li>
+ *   <li>the scan covers the Dependabot config, and a change to that config
+ *       runs the scan, or zizmor's Dependabot audits never see it.</li>
  * </ul>
  */
 
@@ -54,6 +56,8 @@ const REPO_ROOT = join(THIS_DIR, '../../../');
 const SECURITY_YAML = join(REPO_ROOT, '.github/workflows/workflow-security.yml');
 /** Repo-relative home of the auditor's lock, as Dependabot and `paths:` name it. */
 const ZIZMOR_LOCK_DIR = '.github/zizmor';
+/** Repo-relative path of the Dependabot config, as zizmor and `paths:` name it. */
+const DEPENDABOT_CONFIG = '.github/dependabot.yml';
 const ZIZMOR_INPUT = join(REPO_ROOT, ZIZMOR_LOCK_DIR, 'requirements.in');
 const ZIZMOR_LOCK = join(REPO_ROOT, ZIZMOR_LOCK_DIR, 'requirements.txt');
 const DETECT_CHANGES = join(REPO_ROOT, '.github/scripts/ci/detect-changes.sh');
@@ -591,17 +595,39 @@ describe('workflow-security zizmor gate', () => {
   });
 
   /**
-   * Composite actions were once outside the scan, which hid two real
-   * `self-repository` findings until a manual run surfaced them. Asserted on
-   * the gate as well as the SARIF run: dropping the path from the gate alone
-   * would keep reporting composite-action findings while no longer blocking
-   * on them.
+   * Both invocations. Asserting a path on one only would miss it dropped
+   * from the gate, which keeps reporting its findings while no longer
+   * blocking on them.
    */
-  it.each([
+  const scannerRuns = [
     { label: 'SARIF run', run: scanRun() },
     { label: 'gate', run: gateRun() },
-  ])('[WSG-9] the $label covers composite actions, not only workflows', ({ run }) => {
-    expect(run).toContain('.github/actions');
+  ];
+
+  /**
+   * Composite actions were once outside the scan, which hid two real
+   * `self-repository` findings until a manual run surfaced them.
+   */
+  it.each(scannerRuns)(
+    '[WSG-9] the $label covers composite actions, not only workflows',
+    ({ run }) => {
+      expect(run).toContain('.github/actions');
+    },
+  );
+
+  /**
+   * zizmor's Dependabot audits read only a config they are given, so without
+   * the path a config edit is never audited. DependabotCooldown.test.ts pins
+   * the cooldown floor itself.
+   */
+  it.each(scannerRuns)('[WSG-18] the $label covers the Dependabot config', ({ run }) => {
+    expect(run).toContain(DEPENDABOT_CONFIG);
+  });
+
+  /** A config-only change must meet those audits on its pull request, not first on main. */
+  it('[WSG-19] a Dependabot-config change runs the scan on its pull request', () => {
+    const paths = loadWorkflow().on?.pull_request?.paths ?? [];
+    expect(paths).toContain(DEPENDABOT_CONFIG);
   });
 });
 

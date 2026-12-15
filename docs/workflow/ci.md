@@ -120,6 +120,13 @@ cancellation does not stop. Their steps still stop: GitHub re-checks each
 unfinished step's `if`, and a step that names no status function means
 `success()`. `SonarPrScanGate.test.ts` SPS-4 keeps the Sonar steps that way.
 
+`Validate` passes only when each job it needs reports `success` or
+`skipped`, and fails naming any other, bar a bash 3.2 leg that never ran
+(see "The bash 3.2 leg is optional"). GitHub reports more than `failure` and
+`cancelled`: a job that never got a runner once reported `abandoned`, which
+passed as green. Such a PR waits until that job is re-run.
+`DocsStalenessGate.test.ts` runs the step over these results.
+
 ## A push stays under the job limit
 
 BLUF: one push to a PR needs at most 15 runners at once before `Validate`
@@ -260,9 +267,12 @@ pins each leg to its gate's environment.
 - **CI tokens stay in the repository.** `GITHUB_TOKEN`, SonarCloud's
   `SONAR_*`, read on every PR, and release-please's `RELEASE_TOKEN`, read on
   `main`, need no approval by design.
-- **The PII denylist key** lives in `pii-denylist`, an environment without
-  reviewers: the `PII denylist scan` job runs on every PR, and only a job
-  that names the environment can read `PII_DENYLIST_KEY`.
+- **The PII denylist key** lives in `pii-denylist`, whose required reviewer
+  is the maintainer: only a job that names the environment can read
+  `PII_DENYLIST_KEY`, and only once the maintainer approves the run. The
+  `PII denylist scan` runs on every PR from a branch of this repository
+  that Dependabot did not open, release-please's included, so each such
+  run's `Validate` waits for that approval.
 - **Owner setup.** In each of `e2e-real-group-a` … `e2e-real-group-e`, add
   required reviewers and store the group's secrets: its banks' credentials,
   `TOKEN_CACHE_KEY` in C, and a copy of each shared one — `OCI_DIAG_PAR_URL`
@@ -346,8 +356,9 @@ push inside the account's concurrent-job limit.
   own `PII denylist scan` job over the pull request's additions, diffed from
   the base in
   [Which base a PR is compared against](#which-base-a-pr-is-compared-against).
-  Fork and Dependabot PRs get no `PII_DENYLIST_KEY`, so there it warns and
-  skips. The pre-commit hook keeps only fast, change-scoped and
+  Fork and Dependabot PRs get no `PII_DENYLIST_KEY`, so the job is skipped
+  there, and a commit the maintainer pushes onto one is scanned only by the
+  hook. The pre-commit hook keeps only fast, change-scoped and
   leak-preventing gates, and `HookGatesInCi.test.ts` fails if a gate left in
   the hook has no step in `pr.yml`. See [Pre-commit hook](pre-commit.md).
 - **Baseline tamper guards.** The cycle and layer-direction ratchets trust

@@ -15,8 +15,9 @@
  *          holds one record of the leg with no runner and no steps; any sign
  *          that it ran, a missing or repeated record, or a list that cannot
  *          be read in full fails
- *   MLO-3  the excuse covers the leg alone: another job that failed or was
- *          cancelled still fails, and is the only one named
+ *   MLO-3  the excuse covers the leg alone: another job that reports any
+ *          result but `success` or `skipped` still fails, and is the only
+ *          one named
  *   MLO-4  the step reads this attempt's jobs, names the leg as the workflow
  *          does, and the job may read Actions data but write nothing
  */
@@ -255,6 +256,12 @@ const MLO3_ROWS: readonly IScenario[] = [
   {
     label: 'excusing a cancelled leg still fails a cancelled job',
     results: { [LEG_KEY]: 'cancelled', [OTHER_KEY]: 'cancelled', changes: 'success' },
+    served: IDLE_PAGES,
+    expected: EXCUSED_YET_FAILED,
+  },
+  {
+    label: 'excusing an abandoned leg still fails an abandoned job',
+    results: { [LEG_KEY]: 'abandoned', [OTHER_KEY]: 'abandoned', changes: 'success' },
     served: IDLE_PAGES,
     expected: EXCUSED_YET_FAILED,
   },

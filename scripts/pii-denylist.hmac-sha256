@@ -10,7 +10,8 @@
 #
 # To add a value, keep it out of shell and REPL history. newEntry
 # refuses a missing key, or one this list was not made with, since an
-# entry made under it would never match:
+# entry made under it would never match. It also refuses a value that is
+# not a string of three or more characters, spaces around it aside:
 #   NODE_REPL_HISTORY= node
 #   > const pii = require('./scripts/check-staged-pii.cjs')
 #   > pii.newEntry(pii.loadKey(process.env), '<value>')
