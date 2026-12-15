@@ -676,7 +676,8 @@ request, rather than skipping the scan.
 `DocsStalenessGate.test.ts` pins the job's wiring. It pins each of the job's
 three steps whole, the checkout action to any full commit SHA, and pins the
 bot script's code and the `validate` aggregator step line for line, including
-the job-record check that excuses a bash 3.2 leg that never got a runner. It
+the check of every attempt's job records that excuses a bash 3.2 leg only when
+this attempt gave it no runner and every attempt that did shows it passed. It
 also runs that step over sample `needs` results, except on Windows, which has
 no POSIX `bash`. It requires the workflow's strict `bash` shell with no job `defaults:` or step
 `shell:` override, so a decoy step, an early `exit 0` or a lax shell cannot
