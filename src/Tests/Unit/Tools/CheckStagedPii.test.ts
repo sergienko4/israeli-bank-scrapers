@@ -87,9 +87,13 @@ const FAKE_NEW_VALUE = 'synthetic-new-value-0001';
 /** A list made under the test key. */
 const TEST_LIST = [KEY_CHECK_LINE, `${FAKE_DIGEST}  # card-x`];
 
+/** A number in the key's place, as when the two arguments are swapped. */
+const NUMBER_KEY = 987654321;
+
 /** A call that must make no entry, and the reason its refusal names. */
 interface IRefusalCase {
   readonly name: string;
+  /** Typed `string` to reach the runtime check; one is deliberately a number. */
   readonly key: string;
   readonly lines: readonly string[];
   readonly reason: string;
@@ -108,6 +112,12 @@ const REFUSAL_CASES: readonly IRefusalCase[] = [
     key: TEST_KEY,
     lines: [FAKE_DIGEST],
     reason: 'needs a digest, a single key-check line',
+  },
+  {
+    name: 'a key that is not a string',
+    key: NUMBER_KEY as unknown as string,
+    lines: TEST_LIST,
+    reason: 'the key does not match the key-check line',
   },
 ];
 
@@ -340,7 +350,7 @@ describe('check-staged-pii — new entry', () => {
       const refusal = withList(lines, listFile =>
         refusalOf(() => newEntry(key, FAKE_NEW_VALUE, listFile)),
       );
-      const shown = [TEST_KEY, OTHER_KEY, FAKE_NEW_VALUE].filter(secret =>
+      const shown = [TEST_KEY, OTHER_KEY, FAKE_NEW_VALUE, String(NUMBER_KEY)].filter(secret =>
         refusal.includes(secret),
       );
       expect(refusal).toContain(reason);

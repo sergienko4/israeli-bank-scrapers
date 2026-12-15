@@ -105,10 +105,14 @@ function loadKey(env, keyFile = KEY_FILE) {
   return fs.readFileSync(keyFile, 'utf8').trim();
 }
 
-/** What a run does with its key: 'scan', 'skip', 'missing' or 'mismatch'. */
+/**
+ * What a run does with its key: 'scan', 'skip', 'missing' or 'mismatch'. A key
+ * that is not a string is a 'mismatch' without being hashed, as hashing it
+ * throws an error that echoes it.
+ */
 function keyVerdict(key, keyCheck, required) {
   if (!key) return required ? 'missing' : 'skip';
-  return keyCheckDigest(key) === keyCheck ? 'scan' : 'mismatch';
+  return typeof key === 'string' && keyCheckDigest(key) === keyCheck ? 'scan' : 'mismatch';
 }
 
 const NO_KEY = `no key in PII_DENYLIST_KEY or ${KEY_FILE_SHOWN}`;

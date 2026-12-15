@@ -72,7 +72,8 @@ export function loadKey(
 ): string;
 
 /**
- * What a run does with its key.
+ * What a run does with its key. A key that is not a string is a `'mismatch'`
+ * without being hashed, as hashing it throws an error that echoes it.
  *
  * @param key - The loaded key, or `''`.
  * @param keyCheck - The list's key-check digest.
