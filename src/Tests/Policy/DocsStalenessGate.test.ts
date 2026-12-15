@@ -215,12 +215,34 @@ const AGGREGATOR_CONDITION = 'always()';
  */
 const AGGREGATOR_STEP = {
   name: 'Verify all gates green',
-  env: { NEEDS_JSON: '${{ toJSON(needs) }}' },
+  env: {
+    NEEDS_JSON: '${{ toJSON(needs) }}',
+    GH_TOKEN: '${{ github.token }}',
+    MACOS_JOB: 'Gate scripts on bash 3.2 (macOS)',
+  },
   run: [
     'set -euo pipefail',
     'echo "Aggregator inputs:"',
     'echo "$NEEDS_JSON" | jq -r \'to_entries | map("  \\(.key): \\(.value.result)") | .[]\'',
-    'FAILED=$(echo "$NEEDS_JSON" | jq -r \'to_entries | map(select(.value.result == "failure" or .value.result == "cancelled")) | map(.key) | join(",")\')',
+    'EXCUSED=""',
+    'MACOS=$(echo "$NEEDS_JSON" | jq -r \'.["portability-macos"].result // "skipped"\')',
+    'case "$MACOS" in',
+    'success | skipped | failure) ;;',
+    '*)',
+    'if ! JOBS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"); then',
+    'echo "::error::Could not read this run\'s jobs to tell whether $MACOS_JOB ran"',
+    'exit 1',
+    'fi',
+    'IDLE=$(echo "$JOBS" | jq -s --arg name "$MACOS_JOB" \'[.[].jobs[] | select(.name == $name)] | length == 1 and all((.runner_id // 0) == 0 and (.runner_name // "") == "" and (.steps // [] | length) == 0)\')',
+    'if [ "$IDLE" != "true" ]; then',
+    'echo "::error::$MACOS_JOB reported $MACOS, and its job record does not show that it never got a runner"',
+    'exit 1',
+    'fi',
+    'EXCUSED="portability-macos"',
+    'echo "::warning::$MACOS_JOB never got a runner, so bash 3.2 went unchecked in this run"',
+    ';;',
+    'esac',
+    'FAILED=$(echo "$NEEDS_JSON" | jq -r --arg excused "$EXCUSED" \'to_entries | map(select(.key != $excused and (.value.result == "failure" or .value.result == "cancelled"))) | map(.key) | join(",")\')',
     'if [ -n "$FAILED" ]; then',
     'echo "::error::Validate gate FAILED — these jobs reported failure or cancelled: $FAILED"',
     'exit 1',
@@ -621,7 +643,7 @@ describe('Docs staleness gate', () => {
     expect(doc.on.pull_request).toEqual(PR_TRIGGER);
   });
 
-  it('[DSG-12] Validate fails when any job it needs fails or is cancelled', () => {
+  it('[DSG-12] Validate fails when any job it needs fails or is cancelled, bar a bash 3.2 leg that never ran', () => {
     const job = validateJob();
     const steps = aggregatorSteps();
     expect(job.if).toBe(AGGREGATOR_CONDITION);

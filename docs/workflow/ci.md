@@ -381,6 +381,24 @@ push inside the account's concurrent-job limit.
   shares a job with the build, whose guardrails hash `lib/`, or with the
   memory gate, which adds the same `../base` worktree.
 
+## The bash 3.2 leg is optional
+
+BLUF: `Gate scripts on bash 3.2 (macOS)` must pass when it runs, but a
+scarce macOS runner never blocks a merge: when no runner ever picks the leg
+up, `Validate` warns and passes.
+
+- **Never ran.** A leg left in the queue until GitHub gives up is reported
+  `abandoned` or `cancelled`. `Validate` then reads this attempt's job list,
+  with `actions: read`, and excuses the leg only when its one record shows
+  no runner and no steps. The excuse covers that leg alone.
+- **Ran.** A leg that got a runner must pass: a failure, a timeout or a
+  cancel after it started fails `Validate`.
+- **Fails closed.** A job list that cannot be read in full, or that holds no
+  record of the leg or more than one, fails `Validate`.
+
+`MacosLegOptional.test.ts` runs the committed step against a stubbed `gh` to
+pin all of this.
+
 ## Package & E2E factory
 
 BLUF: one job, `Package & E2E factory`, runs four gates that used to be jobs
