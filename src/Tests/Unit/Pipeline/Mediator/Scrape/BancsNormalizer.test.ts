@@ -468,6 +468,37 @@ describe('BaNCS normalizer — signed amounts and newest-first pages', () => {
     expect(earlierAmount).toBe(100);
   });
 
+  it('malformed amount does not skew unsigned same-day orientation', () => {
+    const dayOneDebit = buildBancsRecord({
+      id: 'FAKE-MALFORMED-1',
+      day: 1,
+      amountValue: '50',
+      runBal: '',
+      typeCode: 'OutPymntOrd',
+    });
+    const validDebit = buildBancsRecord({
+      id: 'FAKE-MALFORMED-2',
+      day: 2,
+      amountValue: '100',
+      runBal: '900',
+      typeCode: 'OutPymntOrd',
+    });
+    const blankDebit = buildBancsRecord({
+      id: 'FAKE-MALFORMED-3',
+      day: 2,
+      amountValue: '   ',
+      runBal: '800',
+      typeCode: 'OutPymntOrd',
+    });
+    const out = normalizeBancsRecords([dayOneDebit, validDebit, blankDebit]);
+    const dayOneAmount = amountById(out, 'FAKE-MALFORMED-1');
+    const validAmount = amountById(out, 'FAKE-MALFORMED-2');
+    const blankAmount = amountById(out, 'FAKE-MALFORMED-3');
+    expect(dayOneAmount).toBe(-50);
+    expect(validAmount).toBe(-100);
+    expect(blankAmount).toBeNaN();
+  });
+
   it('signs positive-only batches from the running-balance delta', () => {
     const priorCredit = buildBancsRecord({
       id: 'FAKE-POS-1',

@@ -142,12 +142,16 @@ function sortChronologically(
 
 /**
  * Whether one row's running-balance step matches its amount magnitude.
+ *
+ * <p>Pairs with a non-finite amount or balance on either side are excluded so
+ * malformed rows cannot supply misleading order evidence.
  * @param cur - Current row in the candidate chronological order.
  * @param prev - Previous (older) row.
- * @returns True when both balances are usable and the step matches.
+ * @returns True when both rows are usable and the step matches.
  */
 function stepMatches(cur: IBancsRow, prev: IBancsRow): boolean {
-  if (Number.isNaN(cur.runBal) || Number.isNaN(prev.runBal)) return false;
+  if (!Number.isFinite(cur.magnitude) || !Number.isFinite(prev.magnitude)) return false;
+  if (!Number.isFinite(cur.runBal) || !Number.isFinite(prev.runBal)) return false;
   const delta = cur.runBal - prev.runBal;
   const change = Math.abs(delta);
   return Math.abs(change - cur.magnitude) <= BALANCE_MATCH_TOLERANCE;
@@ -161,7 +165,7 @@ function stepMatches(cur: IBancsRow, prev: IBancsRow): boolean {
 function countMatchingSteps(sorted: readonly IBancsRow[]): number {
   const later = sorted.slice(1);
   const matches = later.map((cur, at): boolean => stepMatches(cur, sorted[at]));
-  return matches.filter((matched): boolean => matched).length;
+  return matches.filter(Boolean).length;
 }
 
 /**
