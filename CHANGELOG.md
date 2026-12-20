@@ -1,5 +1,12 @@
 # Changelog
 
+## [10.1.3](https://github.com/sergienko4/israeli-bank-scrapers/compare/v10.1.2...v10.1.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* preserve BaNCS signed amounts and order ([#947](https://github.com/sergienko4/israeli-bank-scrapers/issues/947)) ([32f4e56](https://github.com/sergienko4/israeli-bank-scrapers/commit/32f4e561047f4c62b0bffa3f278bebffc3e9b3df))
+
 ## [10.1.2](https://github.com/sergienko4/israeli-bank-scrapers/compare/v10.1.1...v10.1.2) (2026-12-15)
 
 
