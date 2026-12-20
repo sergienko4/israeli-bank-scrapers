@@ -481,6 +481,11 @@ YAHAV_CUSTOMER
 YAHAV_BALANCE
 YAHAV_TXNS
 YAHAV_SHAPE
+# Reason: readAmountValue — BaNCS field reader returning `TotalCurAmt.Amt.Value`
+# (signed when present), consumed only by BancsSign. Renamed from the misleading
+# readMagnitude during the signed-amount fix; Pipeline-internal and never
+# re-exported from lib/index.{cjs,mjs}. Behaviour is documented in docs/banks/yahav.md.
+readAmountValue
 # Reason: PersistentAuthStateRules -- the codec's private validation tables
 # (exact v1 key whitelist, ordered field rules). Exported only so
 # PersistentAuthStateCodec can share them; the durable-auth contract they

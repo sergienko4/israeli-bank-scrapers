@@ -3,7 +3,7 @@
  *
  * <p>A record is a TCS BaNCS transaction when it carries BOTH the
  * `OrigDt {Day,Month,Year}` calendar-date object AND the nested
- * `TotalCurAmt.Amt.Value` magnitude — the pair no other pipeline bank
+ * `TotalCurAmt.Amt.Value` amount — the pair no other pipeline bank
  * emits. {@link isBancsTxnRecord} is therefore the default-deny gate
  * that keeps {@link "./BancsNormalizer.js"} a provable no-op for every
  * non-BaNCS response (Leumi/Discount/VisaCal/Max/Isracard).

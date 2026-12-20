@@ -151,8 +151,17 @@ invalid or oversized plan is refused before any request is built. A page keeps
 only the rows that name the account; a row naming another account is left
 unread, and the [coverage audit](../observability/coverage-audit.md) reports
 it as a shortfall. Kept rows are flattened by `normalizeBancsRecords`
-(`Banks/Yahav/bancs/BancsNormalizer.ts`). The window end reaches the
-request (`windowNarrowing: 'windowEnd'`). See
+(`Banks/Yahav/bancs/BancsNormalizer.ts`). Live rows carry signed
+`TotalCurAmt.Amt.Value` amounts (negative debits, positive credits), including
+bidirectional `OutPymntOrd` and `InwardClearing` entries. A batch with at least
+one negative amount has all of its signs preserved verbatim; all-positive
+batches are indistinguishable from legacy unsigned payloads and use the
+fallback: the running-balance delta after chronological sorting (same-day ties
+oriented by balance/magnitude consistency; equal scores prefer newest-first,
+including single-date pages, while ascending multi-date pages keep arrival
+order), with the `TxnType` direction map for boundaries, missing balances and
+zero deltas.
+The window end reaches the request (`windowNarrowing: 'windowEnd'`). See
 [api-direct-scrape](../phases/api-direct-scrape.md) for the phase contract.
 
 ## Known quirks

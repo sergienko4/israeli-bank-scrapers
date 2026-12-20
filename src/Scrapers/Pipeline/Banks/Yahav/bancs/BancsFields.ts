@@ -3,8 +3,8 @@
  *
  * <p>Each reader pulls one `ITransaction`-shaped scalar out of a raw
  * BaNCS `DataEntity[]` record, flattening the nested TCS BaNCS envelope
- * (`OrigDt {Day,Month,Year}` → ISO, `TotalCurAmt.Amt.Value` → magnitude
- * string, `TxnRef.TrnRefSrcTrns.TrnIdentLst[0].Id.Id` → id) so the shared
+ * (`OrigDt {Day,Month,Year}` → ISO, `TotalCurAmt.Amt.Value` → signed
+ * amount string, `TxnRef.TrnRefSrcTrns.TrnIdentLst[0].Id.Id` → id) so the shared
  * generic mapper can consume them via the prepended `bancs*` WK aliases.
  */
 
@@ -51,11 +51,11 @@ function readString(root: ApiRecord, path: readonly string[]): string {
 }
 
 /**
- * Read the unsigned amount magnitude string.
+ * Read the transaction amount string as BaNCS emits it.
  * @param root - BaNCS record.
- * @returns `TotalCurAmt.Amt.Value` (unsigned), or empty string.
+ * @returns `TotalCurAmt.Amt.Value` (signed when present), or empty string.
  */
-function readMagnitude(root: ApiRecord): string {
+function readAmountValue(root: ApiRecord): string {
   return readString(root, ['TotalCurAmt', 'Amt', 'Value']);
 }
 
@@ -131,22 +131,22 @@ function readTypeCode(root: ApiRecord): string {
  * Read the post-transaction running balance as a number.
  * @param root - BaNCS record.
  * @returns `StmtRunningBal[0].CurrAmt.Amt.Value` as number, or NaN when
- *   absent (NaN is the "no balance" sentinel — the sign engine treats it
- *   as unusable and falls back to the type-code direction map).
+ *   absent or whitespace-only (NaN is the "no balance" sentinel — the sign
+ *   engine treats it as unusable and falls back to the type-code map).
  */
 function readRunningBalance(root: ApiRecord): number {
-  const v = readString(root, ['StmtRunningBal', '0', 'CurrAmt', 'Amt', 'Value']);
+  const v = readString(root, ['StmtRunningBal', '0', 'CurrAmt', 'Amt', 'Value']).trim();
   if (v === '') return Number.NaN;
   const n = Number(v);
   return Number.isFinite(n) ? n : Number.NaN;
 }
 
 export {
+  readAmountValue,
   readCurrency,
   readDateIso,
   readDescription,
   readIdentifier,
-  readMagnitude,
   readRunningBalance,
   readTypeCode,
 };

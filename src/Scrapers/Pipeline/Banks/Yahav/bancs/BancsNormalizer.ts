@@ -4,7 +4,8 @@
  *
  * <p>Default-deny: when no record passes the BaNCS shape guard the input
  * is returned UNCHANGED, so a non-BaNCS caller cannot be affected. When
- * BaNCS records ARE present it signs them (running-balance delta, see
+ * BaNCS records ARE present it signs them (explicitly signed batches are
+ * preserved; unsigned batches fall back to the running-balance delta, see
  * {@link "./BancsSign.js"}) and flattens each into collision-free
  * `bancs*` scalar fields that the generic mapper resolves via the
  * prepended WK aliases in

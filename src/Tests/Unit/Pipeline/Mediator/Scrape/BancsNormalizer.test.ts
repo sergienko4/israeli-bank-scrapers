@@ -8,7 +8,11 @@
  *   2. a multi-row set (deliberately shuffled) signs via the
  *      running-balance delta — debits negative, credits positive —
  *      after chronological sort;
- *   3. `normalizeBancsRecords` is a provable no-op for a non-BaNCS
+ *   3. live signed batches preserve `TotalCurAmt.Amt.Value` signs verbatim;
+ *   4. unsigned same-day ties orient chronologically from running-balance
+ *      consistency; equal scores prefer newest-first (single-date too) and
+ *      ascending multi-date pages keep arrival order;
+ *   5. `normalizeBancsRecords` is a provable no-op for a non-BaNCS
  *      record (returned by reference, no `bancs*` keys added).
  *
  * Every value is fabricated (`FAKE-*`) — no real account data appears.
@@ -20,7 +24,7 @@ import normalizeBancsRecords from '../../../../../Scrapers/Pipeline/Banks/Yahav/
 interface IBancsArgs {
   readonly id: string;
   readonly day: number;
-  readonly magnitude: string;
+  readonly amountValue: string;
   readonly runBal: string;
   readonly typeCode: string;
   readonly srcId?: string;
@@ -53,7 +57,7 @@ function txnRefFor(srcId = ''): Record<string, unknown> {
  */
 function buildBancsRecord(args: IBancsArgs): Record<string, unknown> {
   const date = calDate(args.day);
-  const amount = { Amt: { Value: args.magnitude }, CurrCode: { CDE: 'ILS', SYM: '₪' } };
+  const amount = { Amt: { Value: args.amountValue }, CurrCode: { CDE: 'ILS', SYM: '₪' } };
   const type = {
     Desc: args.typeCode,
     OthrSubTyp: args.typeCode,
@@ -99,7 +103,7 @@ describe('BaNCS normalizer — sign resolution', () => {
     const record = buildBancsRecord({
       id: 'FAKE-SINGLE',
       day: 10,
-      magnitude: '150',
+      amountValue: '150',
       runBal: '500',
       typeCode: 'OutPymntOrd',
     });
@@ -113,21 +117,21 @@ describe('BaNCS normalizer — sign resolution', () => {
     const rowA = buildBancsRecord({
       id: 'FAKE-A',
       day: 10,
-      magnitude: '200',
+      amountValue: '200',
       runBal: '1000',
       typeCode: 'OutPymntOrd',
     });
     const rowB = buildBancsRecord({
       id: 'FAKE-B',
       day: 11,
-      magnitude: '200',
+      amountValue: '200',
       runBal: '1200',
       typeCode: 'InDeposit',
     });
     const rowC = buildBancsRecord({
       id: 'FAKE-C',
       day: 12,
-      magnitude: '300',
+      amountValue: '300',
       runBal: '900',
       typeCode: 'OutPymntOrd',
     });
@@ -147,7 +151,7 @@ describe('BaNCS normalizer — per-row identifier', () => {
     const feeA = buildBancsRecord({
       id: 'FAKE-BATCH-1',
       day: 5,
-      magnitude: '2.8',
+      amountValue: '2.8',
       runBal: '1000',
       typeCode: 'InvcApplication',
       srcId: 'FAKE-SRC-1',
@@ -155,7 +159,7 @@ describe('BaNCS normalizer — per-row identifier', () => {
     const feeB = buildBancsRecord({
       id: 'FAKE-BATCH-1',
       day: 5,
-      magnitude: '1.2',
+      amountValue: '1.2',
       runBal: '998.8',
       typeCode: 'InvcApplication',
       srcId: 'FAKE-SRC-2',
@@ -203,7 +207,7 @@ describe('BaNCS normalizer — boundary + fallback branches', () => {
     expect(out[0].bancsAmount).toBe(250);
   });
 
-  it('same-day rows sign deterministically by API arrival order', () => {
+  it('same-day rows follow the running-balance-consistent order', () => {
     const first = {
       OrigDt: { Day: 4, Month: 4, Year: 2026 },
       TotalCurAmt: { Amt: { Value: '100' } },
@@ -217,7 +221,8 @@ describe('BaNCS normalizer — boundary + fallback branches', () => {
       StmtRunningBal: runningBal('1200'),
     };
     const out = normalizeBancsRecords([first, second]);
-    // index tie-break keeps [first, second]; delta(second) = 1200 − 900 = +300.
+    // Forward order matches second's step (1200 − 900 = +300) and scores
+    // higher than reversed order, so second is +300; first falls back to debit.
     expect(out[1].bancsAmount).toBe(300);
     expect(out[0].bancsAmount).toBe(-100);
   });
@@ -238,6 +243,26 @@ describe('BaNCS normalizer — boundary + fallback branches', () => {
     const out = normalizeBancsRecords([older, newer]);
     expect(out[0].bancsAmount).toBe(-100);
     expect(out[1].bancsAmount).toBe(200);
+  });
+
+  it('keeps a non-numeric amount as NaN instead of a zero transaction', () => {
+    const malformed = {
+      OrigDt: { Day: 6, Month: 3, Year: 2026 },
+      TotalCurAmt: { Amt: { Value: 'not-a-number' } },
+      TxnType: { OthrSubTyp: 'OutPymntOrd' },
+    };
+    const out = normalizeBancsRecords([malformed]);
+    expect(out[0].bancsAmount).toBeNaN();
+  });
+
+  it('keeps a blank amount value as NaN instead of a zero transaction', () => {
+    const blank = {
+      OrigDt: { Day: 6, Month: 3, Year: 2026 },
+      TotalCurAmt: { Amt: { Value: '   ' } },
+      TxnType: { OthrSubTyp: 'OutPymntOrd' },
+    };
+    const out = normalizeBancsRecords([blank]);
+    expect(out[0].bancsAmount).toBeNaN();
   });
 
   it('non-numeric running balance falls back to the type-code direction', () => {
@@ -264,14 +289,14 @@ describe('BaNCS normalizer — signs isolated from non-BaNCS rows', () => {
     const rowA = buildBancsRecord({
       id: 'FAKE-A',
       day: 10,
-      magnitude: '200',
+      amountValue: '200',
       runBal: '1000',
       typeCode: 'OutPymntOrd',
     });
     const rowC = buildBancsRecord({
       id: 'FAKE-C',
       day: 12,
-      magnitude: '300',
+      amountValue: '300',
       runBal: '1200',
       typeCode: 'OutPymntOrd',
     });
@@ -287,5 +312,283 @@ describe('BaNCS normalizer — signs isolated from non-BaNCS rows', () => {
     expect('bancsAmount' in out[1]).toBe(false);
     // C's sign uses A's balance (delta +200), NOT the stray's 5000.
     expect(out[2].bancsAmount).toBe(300);
+  });
+});
+
+describe('BaNCS normalizer — signed amounts and newest-first pages', () => {
+  it('preserves explicit signed TotalCurAmt.Amt.Value on newest-first rows', () => {
+    // Live Yahav pages arrive newest-first with signed TotalCurAmt.Amt.Value
+    // and bidirectional OutPymntOrd (credits and debits).
+    const newestDebit = buildBancsRecord({
+      id: 'FAKE-SIGNED-1',
+      day: 27,
+      amountValue: '-100',
+      runBal: '2400',
+      typeCode: 'PDOUT',
+    });
+    const earlierSameDayDebit = buildBancsRecord({
+      id: 'FAKE-SIGNED-2',
+      day: 27,
+      amountValue: '-500',
+      runBal: '2500',
+      typeCode: 'OutPymntOrd',
+    });
+    const priorCredit = buildBancsRecord({
+      id: 'FAKE-SIGNED-3',
+      day: 20,
+      amountValue: '3000',
+      runBal: '3000',
+      typeCode: 'OutPymntOrd',
+    });
+    const out = normalizeBancsRecords([newestDebit, earlierSameDayDebit, priorCredit]);
+    const newestAmount = amountById(out, 'FAKE-SIGNED-1');
+    const earlierAmount = amountById(out, 'FAKE-SIGNED-2');
+    const creditAmount = amountById(out, 'FAKE-SIGNED-3');
+    expect(newestAmount).toBe(-100);
+    expect(earlierAmount).toBe(-500);
+    expect(creditAmount).toBe(3000);
+  });
+
+  it('reverses same-day ties on unsigned newest-first pages', () => {
+    const newestDebit = buildBancsRecord({
+      id: 'FAKE-DESC-1',
+      day: 15,
+      amountValue: '100',
+      runBal: '800',
+      typeCode: 'PDOUT',
+    });
+    const earlierSameDayDebit = buildBancsRecord({
+      id: 'FAKE-DESC-2',
+      day: 15,
+      amountValue: '200',
+      runBal: '900',
+      typeCode: 'PDOUT',
+    });
+    const priorDayRow = buildBancsRecord({
+      id: 'FAKE-DESC-3',
+      day: 14,
+      amountValue: '50',
+      runBal: '1100',
+      typeCode: 'OutPymntOrd',
+    });
+    const out = normalizeBancsRecords([newestDebit, earlierSameDayDebit, priorDayRow]);
+    const newestAmount = amountById(out, 'FAKE-DESC-1');
+    const earlierAmount = amountById(out, 'FAKE-DESC-2');
+    const priorAmount = amountById(out, 'FAKE-DESC-3');
+    expect(newestAmount).toBe(-100);
+    expect(earlierAmount).toBe(-200);
+    expect(priorAmount).toBe(-50);
+  });
+
+  it('reverses same-day ties on a single-date unsigned newest-first page', () => {
+    const newestDebit = buildBancsRecord({
+      id: 'FAKE-DAY-1',
+      day: 15,
+      amountValue: '100',
+      runBal: '800',
+      typeCode: 'PDOUT',
+    });
+    const earlierDebit = buildBancsRecord({
+      id: 'FAKE-DAY-2',
+      day: 15,
+      amountValue: '200',
+      runBal: '900',
+      typeCode: 'PDOUT',
+    });
+    const out = normalizeBancsRecords([newestDebit, earlierDebit]);
+    const newestAmount = amountById(out, 'FAKE-DAY-1');
+    const earlierAmount = amountById(out, 'FAKE-DAY-2');
+    expect(newestAmount).toBe(-100);
+    expect(earlierAmount).toBe(-200);
+  });
+
+  it('preserves signed amounts on a single-date newest-first page', () => {
+    const newestDebit = buildBancsRecord({
+      id: 'FAKE-ONEDAY-1',
+      day: 27,
+      amountValue: '-100',
+      runBal: '2400',
+      typeCode: 'PDOUT',
+    });
+    const earlierDebit = buildBancsRecord({
+      id: 'FAKE-ONEDAY-2',
+      day: 27,
+      amountValue: '-500',
+      runBal: '2500',
+      typeCode: 'OutPymntOrd',
+    });
+    const out = normalizeBancsRecords([newestDebit, earlierDebit]);
+    const newestAmount = amountById(out, 'FAKE-ONEDAY-1');
+    const earlierAmount = amountById(out, 'FAKE-ONEDAY-2');
+    expect(newestAmount).toBe(-100);
+    expect(earlierAmount).toBe(-500);
+  });
+
+  it('reverses equal-magnitude same-day ties on a single-date unsigned page', () => {
+    const newestDebit = buildBancsRecord({
+      id: 'FAKE-TIE-1',
+      day: 15,
+      amountValue: '100',
+      runBal: '800',
+      typeCode: 'PDOUT',
+    });
+    const earlierDebit = buildBancsRecord({
+      id: 'FAKE-TIE-2',
+      day: 15,
+      amountValue: '100',
+      runBal: '900',
+      typeCode: 'PDOUT',
+    });
+    const out = normalizeBancsRecords([newestDebit, earlierDebit]);
+    const newestAmount = amountById(out, 'FAKE-TIE-1');
+    const earlierAmount = amountById(out, 'FAKE-TIE-2');
+    expect(newestAmount).toBe(-100);
+    expect(earlierAmount).toBe(-100);
+  });
+
+  it('reverses equal-magnitude same-day credit ties on a single-date page', () => {
+    const newestCredit = buildBancsRecord({
+      id: 'FAKE-TIE-CR-1',
+      day: 15,
+      amountValue: '100',
+      runBal: '1100',
+      typeCode: 'InPymntOrd',
+    });
+    const earlierCredit = buildBancsRecord({
+      id: 'FAKE-TIE-CR-2',
+      day: 15,
+      amountValue: '100',
+      runBal: '1000',
+      typeCode: 'InPymntOrd',
+    });
+    const out = normalizeBancsRecords([newestCredit, earlierCredit]);
+    const newestAmount = amountById(out, 'FAKE-TIE-CR-1');
+    const earlierAmount = amountById(out, 'FAKE-TIE-CR-2');
+    expect(newestAmount).toBe(100);
+    expect(earlierAmount).toBe(100);
+  });
+
+  it('cross-date balance steps do not skew ascending same-day orientation', () => {
+    const dayOneDebit = buildBancsRecord({
+      id: 'FAKE-CROSS-1',
+      day: 1,
+      amountValue: '50',
+      runBal: '1000',
+      typeCode: 'OutPymntOrd',
+    });
+    const dayTwoCredit = buildBancsRecord({
+      id: 'FAKE-CROSS-2',
+      day: 2,
+      amountValue: '100',
+      runBal: '',
+      typeCode: 'InPymntOrd',
+    });
+    const firstDebit = buildBancsRecord({
+      id: 'FAKE-CROSS-3',
+      day: 2,
+      amountValue: '100',
+      runBal: '1000',
+      typeCode: 'OutPymntOrd',
+    });
+    const secondDebit = buildBancsRecord({
+      id: 'FAKE-CROSS-4',
+      day: 2,
+      amountValue: '100',
+      runBal: '900',
+      typeCode: 'OutPymntOrd',
+    });
+    const out = normalizeBancsRecords([dayOneDebit, dayTwoCredit, firstDebit, secondDebit]);
+    const dayOneAmount = amountById(out, 'FAKE-CROSS-1');
+    const creditAmount = amountById(out, 'FAKE-CROSS-2');
+    const firstAmount = amountById(out, 'FAKE-CROSS-3');
+    const secondAmount = amountById(out, 'FAKE-CROSS-4');
+    expect(dayOneAmount).toBe(-50);
+    expect(creditAmount).toBe(100);
+    expect(firstAmount).toBe(-100);
+    expect(secondAmount).toBe(-100);
+  });
+
+  it('whitespace-only balance does not skew ascending orientation', () => {
+    const dayOneDebit = buildBancsRecord({
+      id: 'FAKE-WS-1',
+      day: 1,
+      amountValue: '50',
+      runBal: '900',
+      typeCode: 'OutPymntOrd',
+    });
+    const firstDebit = buildBancsRecord({
+      id: 'FAKE-WS-2',
+      day: 2,
+      amountValue: '900',
+      runBal: '900',
+      typeCode: 'OutPymntOrd',
+    });
+    const blankBalanceDebit = buildBancsRecord({
+      id: 'FAKE-WS-3',
+      day: 2,
+      amountValue: '100',
+      runBal: '   ',
+      typeCode: 'OutPymntOrd',
+    });
+    const out = normalizeBancsRecords([dayOneDebit, firstDebit, blankBalanceDebit]);
+    const dayOneAmount = amountById(out, 'FAKE-WS-1');
+    const firstAmount = amountById(out, 'FAKE-WS-2');
+    const blankBalanceAmount = amountById(out, 'FAKE-WS-3');
+    expect(dayOneAmount).toBe(-50);
+    expect(firstAmount).toBe(-900);
+    expect(blankBalanceAmount).toBe(-100);
+  });
+
+  it('malformed amount does not skew unsigned same-day orientation', () => {
+    const dayOneDebit = buildBancsRecord({
+      id: 'FAKE-MALFORMED-1',
+      day: 1,
+      amountValue: '50',
+      runBal: '',
+      typeCode: 'OutPymntOrd',
+    });
+    const validDebit = buildBancsRecord({
+      id: 'FAKE-MALFORMED-2',
+      day: 2,
+      amountValue: '100',
+      runBal: '900',
+      typeCode: 'OutPymntOrd',
+    });
+    const blankDebit = buildBancsRecord({
+      id: 'FAKE-MALFORMED-3',
+      day: 2,
+      amountValue: '   ',
+      runBal: '800',
+      typeCode: 'OutPymntOrd',
+    });
+    const out = normalizeBancsRecords([dayOneDebit, validDebit, blankDebit]);
+    const dayOneAmount = amountById(out, 'FAKE-MALFORMED-1');
+    const validAmount = amountById(out, 'FAKE-MALFORMED-2');
+    const blankAmount = amountById(out, 'FAKE-MALFORMED-3');
+    expect(dayOneAmount).toBe(-50);
+    expect(validAmount).toBe(-100);
+    expect(blankAmount).toBeNaN();
+  });
+
+  it('signs positive-only batches from the running-balance delta', () => {
+    const priorCredit = buildBancsRecord({
+      id: 'FAKE-POS-1',
+      day: 9,
+      amountValue: '1000',
+      runBal: '1000',
+      typeCode: 'InPymntOrd',
+    });
+    const newerCredit = buildBancsRecord({
+      id: 'FAKE-POS-2',
+      day: 10,
+      amountValue: '200',
+      runBal: '1200',
+      typeCode: 'OutPymntOrd',
+    });
+    const out = normalizeBancsRecords([priorCredit, newerCredit]);
+    const priorAmount = amountById(out, 'FAKE-POS-1');
+    const newerAmount = amountById(out, 'FAKE-POS-2');
+    expect(priorAmount).toBe(1000);
+    expect(newerAmount).toBe(200);
   });
 });

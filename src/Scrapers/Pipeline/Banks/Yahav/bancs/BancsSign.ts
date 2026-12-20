@@ -1,30 +1,39 @@
 /**
  * BaNCS transaction sign resolution.
  *
- * <p>BaNCS stores amounts as unsigned magnitudes; direction lives in
- * `TxnType`. Per the maintainer decision, the POST-transaction running
- * balance is the ground truth: `sign = sign(runBal[k] − runBal[k−1])`
- * for chronologically-sorted rows, with a `TxnType` → direction map as
- * the boundary/missing-balance fallback and a loud cross-check log when
- * the two signals disagree (validated on real-E2E). Debits are negative
- * (matches the library's `resolveAmount` credit−debit convention).
+ * <p>Live Bank Yahav BaNCS rows already carry signed values in
+ * `TotalCurAmt.Amt.Value` (negative for debits, positive for credits), matching
+ * `StmtRunningBal[i] − StmtRunningBal[i + 1]` on newest-first pages. A batch
+ * containing at least one negative raw amount is treated as explicitly signed
+ * and every raw amount is preserved verbatim. Batches whose amounts are all
+ * positive are indistinguishable from legacy unsigned magnitudes; they use the
+ * fallback: `sign(runBal[k] − runBal[k−1])` after chronological sort, with
+ * same-day tie order oriented from running-balance consistency (equal scores
+ * default to newest-first, matching live pages), and the `TxnType` map as the
+ * boundary/missing-balance/zero-delta fallback. Debits are negative (matches
+ * the library's `resolveAmount` credit−debit convention).
  */
 
 import { getDebug } from '../../../Logging/Debug.js';
 import type { ApiRecord } from '../../../Mediator/Scrape/AutoMapperFacade/AutoMapperTypes.js';
-import { readDateIso, readMagnitude, readRunningBalance, readTypeCode } from './BancsFields.js';
+import { readAmountValue, readDateIso, readRunningBalance, readTypeCode } from './BancsFields.js';
 
 const LOG = getDebug(import.meta.url);
 
-/** Lowercased BaNCS type codes known to be debits (outgoing → negative). */
+/** Absolute step tolerance absorbing binary floating-point noise (half a cent). */
+const BALANCE_MATCH_TOLERANCE = 0.005;
+
+/**
+ * Lowercased BaNCS type codes used as debit fallback when no balance signal
+ * exists. Live `OutPymntOrd` is bidirectional, so signed amounts or the
+ * running-balance delta take precedence over this map.
+ */
 const BANCS_DEBIT_TYPES = new Set(['outpymntord', 'payment']);
 
 /**
- * Lowercased BaNCS type codes known to be credits (incoming → positive).
- * Seeded with the schema-symmetric counterpart of the confirmed debit
- * `OutPymntOrd` — extend from a live credit trace (GAP G: the onboarding
- * account carried no credit sample). Adding a code here can only correctly
- * sign an incoming txn; it can never flip a known debit.
+ * Lowercased BaNCS type codes used as credit fallback when no balance signal
+ * exists. Live `OutPymntOrd` and `InwardClearing` are bidirectional, so
+ * signed amounts or the running-balance delta take precedence over this map.
  */
 const BANCS_CREDIT_TYPES = new Set(['inpymntord']);
 
@@ -32,20 +41,22 @@ const BANCS_CREDIT_TYPES = new Set(['inpymntord']);
 interface IBancsRow {
   readonly index: number;
   readonly iso: string;
+  readonly rawAmount: number;
   readonly magnitude: number;
   readonly runBal: number;
   readonly typeCode: string;
 }
 
 /**
- * Parse the unsigned amount magnitude.
+ * Parse the numeric amount, preserving any explicit sign.
  * @param root - Raw BaNCS record.
- * @returns Absolute numeric magnitude (0 when the field is absent).
+ * @returns Signed numeric value, or NaN when the field is not numeric.
  */
-function parseMagnitude(root: ApiRecord): number {
-  const raw = readMagnitude(root);
+function parseRawAmount(root: ApiRecord): number {
+  const raw = readAmountValue(root).trim();
+  if (raw === '') return Number.NaN;
   const n = Number(raw);
-  return Math.abs(n);
+  return Number.isFinite(n) ? n : Number.NaN;
 }
 
 /**
@@ -55,31 +66,131 @@ function parseMagnitude(root: ApiRecord): number {
  * @returns Sign-engine row (index preserved for realignment).
  */
 function toRow(root: ApiRecord, index: number): IBancsRow {
-  const magnitude = parseMagnitude(root);
+  const rawAmount = parseRawAmount(root);
+  const magnitude = Math.abs(rawAmount);
   const runBal = readRunningBalance(root);
   const typeCode = readTypeCode(root).toLowerCase();
   const iso = readDateIso(root, 'OrigDt');
-  return { index, iso, magnitude, runBal, typeCode };
+  return { index, iso, rawAmount, magnitude, runBal, typeCode };
 }
 
 /**
- * Chronological comparator (`YYYY-MM-DD` sorts lexicographically). Same-day
- * ties (no time component in `OrigDt`) break on the original array index, so
- * ordering is deterministic regardless of `Array.sort` stability — the
- * running-balance delta for same-day rows is derived from their API arrival
- * order (the signed sum over the day is preserved either way).
- * @param a - Left row.
- * @param b - Right row.
- * @returns Negative/zero/positive by ISO date, then by original index.
+ * Whether a batch carries at least one explicit negative amount.
+ *
+ * <p>Bare positive amounts cannot be told apart from legacy unsigned
+ * magnitudes, so positive-only batches stay on the fallback path.
+ * @param rows - Extracted BaNCS rows.
+ * @returns True when a row has a negative raw amount.
  */
-function byIsoAsc(a: IBancsRow, b: IBancsRow): number {
-  const byDate = a.iso.localeCompare(b.iso);
-  if (byDate !== 0) return byDate;
-  return a.index - b.index;
+function hasSignedAmounts(rows: readonly IBancsRow[]): boolean {
+  return rows.some((row): boolean => row.rawAmount < 0);
 }
 
 /**
- * Direction sign from the running-balance delta (the ground truth).
+ * Whether rows arrived newest-first across distinct dates.
+ * @param rows - Extracted BaNCS rows.
+ * @returns True when the first row's date is strictly later than the last's.
+ */
+function isNewestFirst(rows: readonly IBancsRow[]): boolean {
+  if (rows.length < 2) return false;
+  const last = rows.at(-1);
+  if (last === undefined) return false;
+  return rows[0].iso.localeCompare(last.iso) > 0;
+}
+
+/**
+ * Whether every row shares one calendar date (no page-level date direction).
+ * @param rows - Extracted BaNCS rows.
+ * @returns True when there are at least two rows and all share one ISO date.
+ */
+function allSameDate(rows: readonly IBancsRow[]): boolean {
+  if (rows.length < 2) return false;
+  return rows.every((row): boolean => row.iso === rows[0].iso);
+}
+
+/**
+ * Build the chronological comparator (`YYYY-MM-DD` sorts lexicographically).
+ *
+ * <p>Same-day ties have no time component in `OrigDt`; ties break by index
+ * direction so callers can test chronological and reversed arrival orders.
+ * @param shouldReverseTies - Whether same-day ties break by descending index.
+ * @returns Comparator for {@link IBancsRow}.
+ */
+function makeChronologicalComparator(
+  shouldReverseTies: boolean,
+): (a: IBancsRow, b: IBancsRow) => number {
+  return (a: IBancsRow, b: IBancsRow): number => {
+    const byDate = a.iso.localeCompare(b.iso);
+    if (byDate !== 0) return byDate;
+    return shouldReverseTies ? b.index - a.index : a.index - b.index;
+  };
+}
+
+/**
+ * Sort rows chronologically with same-day ties in the chosen direction.
+ * @param rows - Extracted BaNCS rows.
+ * @param shouldReverseTies - Whether same-day ties break by descending index.
+ * @returns New chronologically sorted array.
+ */
+function sortChronologically(
+  rows: readonly IBancsRow[],
+  shouldReverseTies: boolean,
+): readonly IBancsRow[] {
+  const comparator = makeChronologicalComparator(shouldReverseTies);
+  return [...rows].sort(comparator);
+}
+
+/**
+ * Whether one same-day row's running-balance step matches its magnitude.
+ *
+ * <p>Only same-date pairs are eligible: cross-date steps do not depend on the
+ * same-day tie direction. Pairs with a non-finite amount or balance on either
+ * side are excluded so malformed rows cannot supply misleading order evidence.
+ * @param cur - Current row in the candidate chronological order.
+ * @param prev - Previous (older) row.
+ * @returns True when both rows are usable same-date rows and the step matches.
+ */
+function stepMatches(cur: IBancsRow, prev: IBancsRow): boolean {
+  if (cur.iso !== prev.iso) return false;
+  if (!Number.isFinite(cur.magnitude) || !Number.isFinite(prev.magnitude)) return false;
+  if (!Number.isFinite(cur.runBal) || !Number.isFinite(prev.runBal)) return false;
+  const delta = cur.runBal - prev.runBal;
+  const change = Math.abs(delta);
+  return Math.abs(change - cur.magnitude) <= BALANCE_MATCH_TOLERANCE;
+}
+
+/**
+ * Count running-balance steps consistent with their row magnitudes.
+ * @param sorted - Chronologically sorted candidate order.
+ * @returns Number of rows whose balance step matches the magnitude.
+ */
+function countMatchingSteps(sorted: readonly IBancsRow[]): number {
+  const later = sorted.slice(1);
+  const matches = later.map((cur, at): boolean => stepMatches(cur, sorted[at]));
+  return matches.filter(Boolean).length;
+}
+
+/**
+ * Choose chronological row order using balance/magnitude consistency.
+ *
+ * <p>Scores both same-day tie directions; ties fall back to page-level
+ * newest-first detection. A single-date page has no date signal, so ties
+ * follow the live newest-first convention; ascending pages keep arrival order.
+ * @param rows - Extracted BaNCS rows.
+ * @returns New array in the chosen chronological order.
+ */
+function orderChronologically(rows: readonly IBancsRow[]): readonly IBancsRow[] {
+  const forward = sortChronologically(rows, false);
+  const reversed = sortChronologically(rows, true);
+  const forwardScore = countMatchingSteps(forward);
+  const reverseScore = countMatchingSteps(reversed);
+  if (reverseScore > forwardScore) return reversed;
+  if (forwardScore > reverseScore) return forward;
+  return isNewestFirst(rows) || allSameDate(rows) ? reversed : forward;
+}
+
+/**
+ * Direction sign from the running-balance delta (unsigned fallback).
  * @param cur - Current row.
  * @param prev - Previous (older) row.
  * @returns -1/+1 from the delta, or 0 when a balance is unusable (NaN).
@@ -148,7 +259,7 @@ function warnFor(k: number, row: IBancsRow, delta: number): string {
 }
 
 /**
- * Resolve one row's sign: balance-delta first, type fallback + log.
+ * Resolve one unsigned row's sign: balance delta first, then type fallback.
  * @param sorted - Chronologically-sorted rows.
  * @param k - Index into `sorted`.
  * @returns Concrete direction sign (-1/+1).
@@ -178,7 +289,8 @@ function signSorted(sorted: readonly IBancsRow[]): ReadonlyMap<number, number> {
  */
 function computeSignedAmounts(items: readonly ApiRecord[]): readonly number[] {
   const rows = items.map((root, index): IBancsRow => toRow(root, index));
-  const sorted = [...rows].sort(byIsoAsc);
+  if (hasSignedAmounts(rows)) return rows.map((row): number => row.rawAmount);
+  const sorted = orderChronologically(rows);
   const signByIndex = signSorted(sorted);
   return rows.map((row): number => (signByIndex.get(row.index) ?? -1) * row.magnitude);
 }
