@@ -131,7 +131,9 @@ export const MAIN_SOURCE_BLOCKS = [
       // mirror that locally so ESLint and SonarCloud stay aligned.
 
       // Unused Code
-      'no-unused-vars': 'error',
+      // Core rule conflicts with TypeScript syntax (e.g. type-only params);
+      // the base TS config keeps @typescript-eslint/no-unused-vars enabled.
+      'no-unused-vars': 'off',
       'unused-imports/no-unused-imports': 'error',
       'unused-imports/no-unused-vars': [
         'error',
