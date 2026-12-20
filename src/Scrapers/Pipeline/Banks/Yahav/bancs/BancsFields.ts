@@ -131,11 +131,11 @@ function readTypeCode(root: ApiRecord): string {
  * Read the post-transaction running balance as a number.
  * @param root - BaNCS record.
  * @returns `StmtRunningBal[0].CurrAmt.Amt.Value` as number, or NaN when
- *   absent (NaN is the "no balance" sentinel — the sign engine treats it
- *   as unusable and falls back to the type-code direction map).
+ *   absent or whitespace-only (NaN is the "no balance" sentinel — the sign
+ *   engine treats it as unusable and falls back to the type-code map).
  */
 function readRunningBalance(root: ApiRecord): number {
-  const v = readString(root, ['StmtRunningBal', '0', 'CurrAmt', 'Amt', 'Value']);
+  const v = readString(root, ['StmtRunningBal', '0', 'CurrAmt', 'Amt', 'Value']).trim();
   if (v === '') return Number.NaN;
   const n = Number(v);
   return Number.isFinite(n) ? n : Number.NaN;
