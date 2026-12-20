@@ -141,15 +141,17 @@ function sortChronologically(
 }
 
 /**
- * Whether one row's running-balance step matches its amount magnitude.
+ * Whether one same-day row's running-balance step matches its magnitude.
  *
- * <p>Pairs with a non-finite amount or balance on either side are excluded so
- * malformed rows cannot supply misleading order evidence.
+ * <p>Only same-date pairs are eligible: cross-date steps do not depend on the
+ * same-day tie direction. Pairs with a non-finite amount or balance on either
+ * side are excluded so malformed rows cannot supply misleading order evidence.
  * @param cur - Current row in the candidate chronological order.
  * @param prev - Previous (older) row.
- * @returns True when both rows are usable and the step matches.
+ * @returns True when both rows are usable same-date rows and the step matches.
  */
 function stepMatches(cur: IBancsRow, prev: IBancsRow): boolean {
+  if (cur.iso !== prev.iso) return false;
   if (!Number.isFinite(cur.magnitude) || !Number.isFinite(prev.magnitude)) return false;
   if (!Number.isFinite(cur.runBal) || !Number.isFinite(prev.runBal)) return false;
   const delta = cur.runBal - prev.runBal;

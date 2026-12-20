@@ -468,6 +468,46 @@ describe('BaNCS normalizer — signed amounts and newest-first pages', () => {
     expect(earlierAmount).toBe(100);
   });
 
+  it('cross-date balance steps do not skew ascending same-day orientation', () => {
+    const dayOneDebit = buildBancsRecord({
+      id: 'FAKE-CROSS-1',
+      day: 1,
+      amountValue: '50',
+      runBal: '1000',
+      typeCode: 'OutPymntOrd',
+    });
+    const dayTwoCredit = buildBancsRecord({
+      id: 'FAKE-CROSS-2',
+      day: 2,
+      amountValue: '100',
+      runBal: '',
+      typeCode: 'InPymntOrd',
+    });
+    const firstDebit = buildBancsRecord({
+      id: 'FAKE-CROSS-3',
+      day: 2,
+      amountValue: '100',
+      runBal: '1000',
+      typeCode: 'OutPymntOrd',
+    });
+    const secondDebit = buildBancsRecord({
+      id: 'FAKE-CROSS-4',
+      day: 2,
+      amountValue: '100',
+      runBal: '900',
+      typeCode: 'OutPymntOrd',
+    });
+    const out = normalizeBancsRecords([dayOneDebit, dayTwoCredit, firstDebit, secondDebit]);
+    const dayOneAmount = amountById(out, 'FAKE-CROSS-1');
+    const creditAmount = amountById(out, 'FAKE-CROSS-2');
+    const firstAmount = amountById(out, 'FAKE-CROSS-3');
+    const secondAmount = amountById(out, 'FAKE-CROSS-4');
+    expect(dayOneAmount).toBe(-50);
+    expect(creditAmount).toBe(100);
+    expect(firstAmount).toBe(-100);
+    expect(secondAmount).toBe(-100);
+  });
+
   it('malformed amount does not skew unsigned same-day orientation', () => {
     const dayOneDebit = buildBancsRecord({
       id: 'FAKE-MALFORMED-1',
