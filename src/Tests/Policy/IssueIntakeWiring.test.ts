@@ -18,6 +18,7 @@
  *   IIW-7  the workflow re-reads the live issue through the API
  *   IIW-8  runs for one issue all wait their turn, so a later edit cannot
  *          cancel or replace the reopen run that restores `needs-info`
+ *   IIW-9  both forms offer exactly the institutions the library supports
  */
 
 import { readFileSync } from 'node:fs';
@@ -26,16 +27,22 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 
 import { formFields, type IssueKind, requiredFields } from '../../../scripts/issue-intake.mjs';
+import { CompanyTypes } from '../../Definitions.js';
 
 const ROOT = process.cwd();
 const WORKFLOW_PATH = join(ROOT, '.github/workflows/issue-intake.yml');
 const TEMPLATE_DIR = join(ROOT, '.github/ISSUE_TEMPLATE');
 
+interface IFormCheckbox {
+  readonly label?: string;
+  readonly required?: boolean;
+}
+
 interface IFormField {
   readonly type?: string;
   readonly attributes?: {
     readonly label?: string;
-    readonly options?: readonly { readonly label?: string; readonly required?: boolean }[];
+    readonly options?: readonly (string | IFormCheckbox)[];
   };
   readonly validations?: { readonly required?: boolean };
 }
@@ -74,16 +81,24 @@ function readYaml(path: string): unknown {
 }
 
 /**
+ * Entries of one issue form.
+ * @param kind - Issue form kind.
+ * @returns Form entries in template order.
+ */
+function formBody(kind: IssueKind): readonly IFormField[] {
+  const file = kind === 'feature' ? 'feature_request.yml' : 'bug_report.yml';
+  const path = join(TEMPLATE_DIR, file);
+  const doc = readYaml(path) as { readonly body?: readonly IFormField[] };
+  return doc.body ?? [];
+}
+
+/**
  * Rendered field labels from one issue form.
  * @param kind - Issue form kind.
  * @returns All field labels in template order.
  */
 function formLabels(kind: IssueKind): readonly string[] {
-  const file = kind === 'feature' ? 'feature_request.yml' : 'bug_report.yml';
-  const path = join(TEMPLATE_DIR, file);
-  const doc = readYaml(path) as { readonly body?: readonly IFormField[] };
-  const body = doc.body ?? [];
-  return body.flatMap(field => {
+  return formBody(kind).flatMap(field => {
     const label = field.attributes?.label;
     return typeof label === 'string' ? [label] : [];
   });
@@ -95,16 +110,29 @@ function formLabels(kind: IssueKind): readonly string[] {
  * @returns Required labels in template order.
  */
 function requiredFormLabels(kind: IssueKind): readonly string[] {
-  const file = kind === 'feature' ? 'feature_request.yml' : 'bug_report.yml';
-  const path = join(TEMPLATE_DIR, file);
-  const doc = readYaml(path) as { readonly body?: readonly IFormField[] };
-  const body = doc.body ?? [];
-  return body.flatMap(field => {
+  return formBody(kind).flatMap(field => {
     const label = field.attributes?.label;
     if (typeof label !== 'string') return [];
-    const hasRequiredCheckbox = field.attributes?.options?.some(option => option.required === true);
+    const hasRequiredCheckbox = field.attributes?.options?.some(
+      option => typeof option !== 'string' && option.required === true,
+    );
     const isRequired = field.validations?.required === true || hasRequiredCheckbox === true;
     return isRequired ? [label] : [];
+  });
+}
+
+/**
+ * Institution ids offered by one issue form, such as `leumi` for
+ * `Bank Leumi (leumi)`. General choices carry no id.
+ * @param kind - Issue form kind.
+ * @returns Offered ids in template order.
+ */
+function institutionIds(kind: IssueKind): readonly string[] {
+  const dropdown = formBody(kind).find(field => field.attributes?.label === 'Institution or area');
+  const options = dropdown?.attributes?.options ?? [];
+  return options.flatMap(option => {
+    const match = typeof option === 'string' ? /\((\w+)\)$/u.exec(option) : null;
+    return match === null ? [] : [match[1]];
   });
 }
 
@@ -136,6 +164,15 @@ describe('issue form wiring', () => {
       expect(requiredLabels).toEqual(requiredSchema);
     }
   });
+
+  it.each(['bug', 'feature'] as const)(
+    '[IIW-9] offers every supported institution in the %s form',
+    kind => {
+      const offered = new Set(institutionIds(kind));
+      const supported = new Set<string>(Object.values(CompanyTypes));
+      expect(offered).toEqual(supported);
+    },
+  );
 });
 
 describe('issue intake workflow', () => {

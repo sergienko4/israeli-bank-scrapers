@@ -13,6 +13,7 @@ body:
       label: Institution or area
       description: Which bank, credit card company, or area does this affect?
       options:
+        - Amex (amex)
         - Bank Hapoalim (hapoalim)
         - Bank Leumi (leumi)
         - Bank Otsar Hahayal (otsarHahayal)
