@@ -151,7 +151,10 @@ describe('issued JWT claim capture', () => {
     const unchanged = await runToken(token);
     const guarded = await runToken(token, capture);
     expect(unchanged.result.success).toBe(true);
-    expect(guarded.result).toMatchObject({ success: false, errorMessage: 'jwt claims invalid' });
+    expect(guarded.result).toMatchObject({
+      success: false,
+      errorMessage: 'bind: jwt claims invalid (slot jti)',
+    });
   });
 
   it('preserves nonblank captured text when the blank guard is enabled', async () => {

@@ -18,7 +18,7 @@ function applyJwtCapture(step: IStepConfig, scope: ITemplateScope): Procedure<IT
   const capture = step.structuredCapture;
   if (capture?.kind !== 'jwt-claims') return succeed(scope);
   const claims = captureJwtClaims(capture, scope);
-  if (!isOk(claims)) return claims;
+  if (!isOk(claims)) return { ...claims, errorMessage: `${step.name}: ${claims.errorMessage}` };
   return succeed({ ...scope, carry: { ...scope.carry, ...claims.value } });
 }
 
