@@ -1,5 +1,12 @@
 # Changelog
 
+## [10.1.4](https://github.com/sergienko4/israeli-bank-scrapers/compare/v10.1.3...v10.1.4) (2026-12-22)
+
+
+### Bug Fixes
+
+* name jwt claim failure step and binding ([#954](https://github.com/sergienko4/israeli-bank-scrapers/issues/954)) ([05cb97b](https://github.com/sergienko4/israeli-bank-scrapers/commit/05cb97bb00e902ab2b46e49b18dab02390c1f2a0))
+
 ## [10.1.3](https://github.com/sergienko4/israeli-bank-scrapers/compare/v10.1.2...v10.1.3) (2026-12-20)
 
 
