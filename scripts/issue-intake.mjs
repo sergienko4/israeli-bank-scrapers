@@ -340,8 +340,6 @@ export async function handleIssue(input) {
   const markerComment = await findGuidanceComment(api, repo, issue.number);
   const isMissingGuidance =
     markerComment !== undefined && markerComment.body?.includes(MISSING_MARKER) === true;
-  const isResolvedGuidance =
-    markerComment !== undefined && markerComment.body?.includes(RESOLVED_MARKER) === true;
   const target = { ...repo, issue_number: issue.number };
   if (missing.length > 0) {
     const hasNeedsInfo = labels.includes(NEEDS_INFO_LABEL);
