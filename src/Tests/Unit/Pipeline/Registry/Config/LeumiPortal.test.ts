@@ -340,6 +340,31 @@ describe('Leumi portal handoff', () => {
     expect(fake.calls).toHaveLength(1);
   });
 
+  it('names the failing binding without exposing the claim or token', async () => {
+    const { result, token } = await runPortal({ trackingCode: 'private-tracking-value' });
+    expect(result.success).toBe(false);
+    if (result.success) throw new TypeError('expected claim refusal');
+    const { errorMessage } = result;
+    expect(errorMessage).toContain('jwt claims invalid');
+    expect(errorMessage).toContain('validate');
+    expect(errorMessage).toContain('/params/trackingCode');
+    const output = JSON.stringify(result);
+    expect(output).not.toContain('private-tracking-value');
+    expect(output).not.toContain(token);
+  });
+
+  it('names the identify step and missing jti without exposing the token', async () => {
+    const { result, token } = await runPortal({ site: '40' });
+    expect(result.success).toBe(false);
+    if (result.success) throw new TypeError('expected claim refusal');
+    const { errorMessage } = result;
+    expect(errorMessage).toContain('jwt claims invalid');
+    expect(errorMessage).toContain('identify');
+    expect(errorMessage).toContain('jti');
+    const output = JSON.stringify(result);
+    expect(output).not.toContain(token);
+  });
+
   it('stops before authenticate for an unsupported site', async () => {
     const { result, fake } = await runPortal({ site: '99' });
     expect(result.success).toBe(false);

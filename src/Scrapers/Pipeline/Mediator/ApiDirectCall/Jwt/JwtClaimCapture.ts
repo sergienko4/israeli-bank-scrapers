@@ -19,6 +19,15 @@ type CaptureResult = Procedure<ClaimSlots>;
 
 const INVALID_CLAIMS = 'jwt claims invalid';
 
+/**
+ * Builds a value-free refusal naming the failing binding.
+ * @param detail - Failing token, claim pointer, or slot name.
+ * @returns A generic failure carrying only configured names.
+ */
+function invalidClaims(detail: string): CaptureResult {
+  return fail(ScraperErrorTypes.Generic, `${INVALID_CLAIMS} (${detail})`);
+}
+
 /** Inputs shared by every claim binding. */
 interface IBindingInput {
   readonly payload: IJsonObject;
@@ -65,7 +74,8 @@ function claimSlot(payload: IJsonObject, entry: [string, IJwtClaimSlot]): [strin
 function readClaimSlots(payload: IJsonObject, capture: IJwtClaimsCapture): Procedure<ClaimSlots> {
   const entries = Object.entries(capture.captures);
   const slots = entries.map(entry => claimSlot(payload, entry));
-  if (slots.includes(false)) return fail(ScraperErrorTypes.Generic, INVALID_CLAIMS);
+  const failed = entries.find((_, index) => slots[index] === false);
+  if (failed !== undefined) return invalidClaims(`slot ${failed[0]}`);
   const present = slots.filter((slot): slot is [string, string] => slot !== false);
   const captured = Object.fromEntries(present);
   return succeed(captured);
@@ -102,11 +112,11 @@ function freshClaims(capture: IJwtClaimsCapture, scope: ITemplateScope): IJsonOb
  */
 function captureJwtClaims(capture: IJwtClaimsCapture, scope: ITemplateScope): CaptureResult {
   const payload = freshClaims(capture, scope);
-  if (payload === false) return fail(ScraperErrorTypes.Generic, INVALID_CLAIMS);
+  if (payload === false) return invalidClaims('token');
   const entries = Object.entries(capture.equals);
   const binding = { payload, scope, maxChars: capture.maxTokenChars };
-  if (!entries.every(entry => isBound(binding, entry)))
-    return fail(ScraperErrorTypes.Generic, INVALID_CLAIMS);
+  const failed = entries.find(entry => !isBound(binding, entry));
+  if (failed !== undefined) return invalidClaims(`claim ${failed[0]}`);
   return readClaimSlots(payload, capture);
 }
 

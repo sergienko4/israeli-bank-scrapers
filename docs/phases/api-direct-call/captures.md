@@ -242,8 +242,9 @@ structuredCapture: {
 configurations before I/O. `issuedJwtPayload` checks the bound, three canonical
 base64url segments, strict UTF-8 JSON objects, and `hasDuplicateJsonKeys` for
 ambiguous keys at any depth. `captureJwtClaims` requires an integer future
-expiry and exact equality for every binding; its failures contain no token or
-claims. An output slot may opt into `rejectBlank: true` to reject whitespace-only
+expiry and exact equality for every binding; its failures name only the step,
+and the failing token, claim pointer, or output slot, never a token or claim
+value. An output slot may opt into `rejectBlank: true` to reject whitespace-only
 claims without trimming accepted values; omitting it preserves the default.
 `applyJwtCapture` enforces these checks before the next step.
 `structuredSlotsOf` reports output slots for collision and URL-admission
