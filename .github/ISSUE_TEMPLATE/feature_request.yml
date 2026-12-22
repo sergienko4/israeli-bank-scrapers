@@ -1,6 +1,5 @@
 name: Feature request
 description: Suggest a new capability, bank support, or documentation improvement.
-title: ""
 labels: ["enhancement"]
 body:
   - type: markdown
