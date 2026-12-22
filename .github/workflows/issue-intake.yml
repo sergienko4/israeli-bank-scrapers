@@ -16,7 +16,10 @@ permissions: {}
 
 concurrency:
   group: issue-intake-${{ github.event.issue.number }}
-  cancel-in-progress: true
+  # A reopened run preempts older edits and starts immediately, while edits
+  # queue behind it. That way a later edit cannot cancel the reopen before the
+  # validator re-applies needs-info to an issue reopened after auto-closure.
+  cancel-in-progress: ${{ github.event.action == 'reopened' }}
 
 jobs:
   validate:

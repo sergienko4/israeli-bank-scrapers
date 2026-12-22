@@ -83,7 +83,9 @@ export function isBotIssue(issue) {
  * @returns Fence character and length, or null when the line is not a fence.
  */
 function fenceOpen(line) {
-  const match = /^\s*(`{3,}|~{3,})(.*)$/u.exec(line);
+  // CommonMark allows at most three leading spaces on a fence; four spaces
+  // make the backticks literal content, such as inside an indented log.
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
   if (match === null) return null;
   // CommonMark treats a backtick sequence with a backtick in its info string
   // as inline code, not as a fenced block opener.
@@ -98,7 +100,7 @@ function fenceOpen(line) {
  * @returns True when the line closes the fence.
  */
 function fenceClose(line, fence) {
-  const match = /^\s*(`{3,}|~{3,})\s*$/u.exec(line);
+  const match = /^ {0,3}(`{3,}|~{3,})\s*$/u.exec(line);
   return match !== null && match[1][0] === fence.char && match[1].length >= fence.length;
 }
 
@@ -237,13 +239,17 @@ export function validateIssue(input) {
  * Build the comment listing missing form fields.
  * @param {'bug' | 'feature'} kind - Issue form kind.
  * @param {readonly string[]} missing - Missing field headings.
- * @param {'pending' | 'applied'} [labelState] - Whether `needs-info` is still being applied.
+ * @param {'pending' | 'applied' | 'preserved'} [labelState] - Whether `needs-info` is being applied, applied, or left removed by a maintainer.
  * @returns Guidance comment body.
  */
 export function renderMissingComment(kind, missing, labelState = 'pending') {
   const formName = kind === 'feature' ? 'feature request' : 'bug report';
   const fields = missing.map(heading => `- ${heading}`).join('\n');
-  const stateMarker = labelState === 'applied' ? LABEL_APPLIED_MARKER : LABEL_PENDING_MARKER;
+  const stateMarker = labelState === 'pending' ? LABEL_PENDING_MARKER : LABEL_APPLIED_MARKER;
+  const followUp =
+    labelState === 'preserved'
+      ? 'Please edit the issue body to add the missing information using the matching `### <Field name>` sections, then save.'
+      : 'Please edit the issue body to add the missing information using the matching `### <Field name>` sections, then save. The `needs-info` label has been added; issues waiting on the reporter for seven days are closed automatically, though they can be reopened after the details are added.';
   return [
     MISSING_MARKER,
     stateMarker,
@@ -251,7 +257,7 @@ export function renderMissingComment(kind, missing, labelState = 'pending') {
     '',
     fields,
     '',
-    'Please edit the issue body to add the missing information using the matching `### <Field name>` sections, then save. The `needs-info` label has been added; issues waiting on the reporter for seven days are closed automatically, though they can be reopened after the details are added.',
+    followUp,
     '',
     'For security vulnerabilities, do not post details in a public issue — see `SECURITY.md`.',
   ].join('\n');
@@ -360,7 +366,8 @@ export async function handleIssue(input) {
         body: renderMissingComment(kind, missing, 'applied'),
       });
     } else {
-      const appliedBody = renderMissingComment(kind, missing, 'applied');
+      const labelState = maintainerRemoved ? 'preserved' : 'applied';
+      const appliedBody = renderMissingComment(kind, missing, labelState);
       if (commentId === undefined) {
         await api.createComment({ ...target, body: appliedBody });
       } else if (currentBody !== appliedBody) {

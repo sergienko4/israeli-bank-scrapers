@@ -250,6 +250,13 @@ describe('issue intake validation', () => {
     expect(inferred.kind).toBe('bug');
   });
 
+  it('keeps a four-space-indented fence inside logs as literal content', () => {
+    const logs = ['```text', '[runStep] START', '    ```', '[runStep] END', '```'].join('\n');
+    const body = bodyOf('bug', { 'Relevant trace logs': logs });
+    const result = validateIssue({ body, labels: ['bug'] });
+    expect(result.missing).toEqual([]);
+  });
+
   it('treats fenced empty and no-response sections as missing', () => {
     const placeholder = validateIssue({
       body: bodyOf('bug', { 'Relevant trace logs': '```text\n_No response_\n```' }),
@@ -277,12 +284,18 @@ describe('issue intake validation', () => {
 
   it('renders guidance comments from static field names only', () => {
     const missing = renderMissingComment('bug', ['Library version', 'Relevant trace logs']);
+    const preserved = renderMissingComment('bug', ['Library version'], 'preserved');
     const resolved = renderResolvedComment();
     expect(missing).toContain(MISSING_MARKER);
     expect(missing).toContain(LABEL_PENDING_MARKER);
     expect(missing).toContain('bug report form');
     expect(missing).toContain('- Library version');
     expect(missing).toContain('- Relevant trace logs');
+    expect(missing).toContain('The `needs-info` label has been added');
+    expect(preserved).toContain(LABEL_APPLIED_MARKER);
+    expect(preserved).toContain('- Library version');
+    expect(preserved).not.toContain('The `needs-info` label has been added');
+    expect(preserved).not.toContain('seven days');
     expect(resolved).toContain(RESOLVED_MARKER);
   });
 
@@ -366,6 +379,9 @@ describe('issue intake triage flow', () => {
     expect(names).not.toContain('addLabels');
     const updatedBody = String(calls[2].params.body);
     expect(updatedBody).toContain(LABEL_APPLIED_MARKER);
+    expect(updatedBody).toContain('- Account type');
+    expect(updatedBody).not.toContain('The `needs-info` label has been added');
+    expect(updatedBody).not.toContain('seven days');
   });
 
   it('re-applies needs-info on reopen when fields are still missing', async () => {

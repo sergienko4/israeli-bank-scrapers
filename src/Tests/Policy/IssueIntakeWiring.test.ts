@@ -11,7 +11,8 @@
  * Rules:
  *   IIW-1  the issue template config disables blank issues
  *   IIW-2  each form's rendered headings match the validator schema
- *   IIW-3  the workflow watches issue open/edit/reopen events
+ *   IIW-3  the workflow watches open/edit/reopen events and reopened runs
+ *          preempt older runs while edits queue behind them
  *   IIW-4  the root grants nothing; the job reads contents and writes issues
  *   IIW-5  actions are pinned by commit and the script runs from default branch
  *   IIW-6  the workflow uses the intake module and has no shell step
@@ -47,7 +48,10 @@ interface IWorkflowStep {
 interface IWorkflowDoc {
   readonly on?: { readonly issues?: { readonly types?: readonly string[] } };
   readonly permissions?: object;
-  readonly concurrency?: { readonly group?: string; readonly 'cancel-in-progress'?: boolean };
+  readonly concurrency?: {
+    readonly group?: string;
+    readonly 'cancel-in-progress'?: boolean | string;
+  };
   readonly jobs: Record<
     string,
     {
@@ -139,7 +143,7 @@ describe('issue intake workflow', () => {
     expect(WORKFLOW.on?.issues?.types).toEqual(['opened', 'edited', 'reopened']);
     expect(WORKFLOW.concurrency).toEqual({
       group: 'issue-intake-${{ github.event.issue.number }}',
-      'cancel-in-progress': true,
+      'cancel-in-progress': "${{ github.event.action == 'reopened' }}",
     });
   });
 

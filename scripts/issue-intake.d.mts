@@ -6,7 +6,7 @@
 export type IssueKind = 'bug' | 'feature';
 
 /** Label-application state stored in the guidance comment. */
-export type LabelState = 'pending' | 'applied';
+export type LabelState = 'pending' | 'applied' | 'preserved';
 
 /** Section definition shared by required and optional form fields. */
 export interface IFormField {
@@ -76,7 +76,8 @@ export function validateIssue(input: {
  * Build the comment listing missing form fields.
  * @param kind - Issue form kind.
  * @param missing - Missing field headings.
- * @param labelState - Whether `needs-info` is still being applied.
+ * @param labelState - Whether `needs-info` is being applied, applied, or left
+ * removed by a maintainer; `preserved` still records the applied marker.
  * @returns Guidance comment body.
  */
 export function renderMissingComment(

@@ -68,15 +68,20 @@ issue event:
   pending marker before the label write and an applied marker after it
   succeeds, so an interrupted run retries on the next event instead of
   misreading the unapplied label as a maintainer removal. Later edits update
-  that same comment instead of posting duplicates.
+  that same comment instead of posting duplicates. When a maintainer removed
+  the label and that override is preserved, the comment keeps the applied
+  marker but omits the label-added and seven-day closure notice.
 - When an edit supplies every required field, it persists a hidden resolving
   marker on the guidance comment before removing `needs-info`, then replaces it
   with the resolved marker. If that sequence is interrupted, the next event
   either finishes the resolution or re-applies `needs-info` when the issue is
   incomplete again. A confirmed label that a maintainer removed on an ordinary
   edit is left removed; reopening the issue re-applies it when fields are still
-  missing. A label applied manually to an issue the validator has not flagged
-  is left alone.
+  missing. The concurrency group gives reopened runs priority: a reopen
+  preempts older edits and starts immediately while edits queue behind it, so a
+  later edit cannot cancel reopen handling before the label is re-applied after
+  auto-closure. A label applied manually to an issue the validator has not
+  flagged is left alone.
 - Bot-authored issues (for example the dev-tooling watch issue) and issues
   labelled `not-stale` are skipped.
 
