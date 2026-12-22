@@ -385,11 +385,11 @@ describe('issue intake triage flow', () => {
     expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
   });
 
-  it('leaves a resolved guidance comment untouched while the issue stays complete', async () => {
+  it('keeps a needs-info label added by hand after the guidance was resolved', async () => {
     const issue: IIssueInput = {
       number: 12,
       body: bodyOf('bug'),
-      labels: [],
+      labels: [NEEDS_INFO_LABEL],
       user: { type: 'User', login: 'reporter' },
     };
     const comments = [
@@ -406,11 +406,11 @@ describe('issue intake triage flow', () => {
     expect(names).toEqual(['getIssue', 'listComments']);
   });
 
-  it('leaves a complete issue without guidance marker untouched', async () => {
+  it('keeps a needs-info label added by hand to an issue it never flagged', async () => {
     const issue: IIssueInput = {
       number: 12,
       body: bodyOf('bug'),
-      labels: ['bug'],
+      labels: ['bug', NEEDS_INFO_LABEL],
       user: { type: 'User', login: 'reporter' },
     };
     const { api, calls } = makeApi({ liveIssue: issue });
