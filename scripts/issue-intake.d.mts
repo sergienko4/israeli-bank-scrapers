@@ -35,6 +35,7 @@ export interface IValidationResult {
 /** Marker and label constants shared with the workflow and tests. */
 export const MISSING_MARKER: string;
 export const RESOLVED_MARKER: string;
+export const RESOLVING_MARKER: string;
 export const LABEL_PENDING_MARKER: string;
 export const LABEL_APPLIED_MARKER: string;
 export const NEEDS_INFO_LABEL: string;
@@ -89,6 +90,12 @@ export function renderMissingComment(
  * @returns Resolved comment body.
  */
 export function renderResolvedComment(): string;
+
+/**
+ * Build the intermediate comment persisted before removing `needs-info`.
+ * @returns Resolution-in-progress comment body.
+ */
+export function renderResolvingComment(): string;
 
 /** Minimal issue API adapter used by the workflow and tests. */
 export interface IIssueIntakeApi {

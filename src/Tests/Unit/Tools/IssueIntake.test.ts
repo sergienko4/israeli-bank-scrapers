@@ -16,6 +16,7 @@ import {
   NOT_STALE_LABEL,
   renderMissingComment,
   renderResolvedComment,
+  renderResolvingComment,
   requiredFields,
   RESOLVED_MARKER,
   validateIssue,
@@ -231,6 +232,14 @@ describe('issue intake validation', () => {
     expect(result.missing).toEqual([]);
   });
 
+  it('infers a complete unlabeled bug report despite a user feature subheading', () => {
+    const body = bodyOf('bug', {
+      'What happened?': '### Proposed solution\n\nThe scraper logs in and then fails.',
+    });
+    const result = validateIssue({ body });
+    expect(result).toEqual({ kind: 'bug', missing: [] });
+  });
+
   it('ignores headings inside fenced code blocks', () => {
     const fencedBody = `${bodyOf('bug')}\n\n\`\`\`text\n### Redaction confirmation\n\`\`\``;
     const fenced = validateIssue({ body: fencedBody, labels: ['bug'] });
@@ -405,8 +414,69 @@ describe('issue intake triage flow', () => {
     const result = await handleFor(issue, api, 'edited');
     expect(result).toEqual({ skipped: false, kind: 'bug', missing: [] });
     const names = callNames(calls);
-    expect(names).toEqual(['getIssue', 'listComments', 'removeLabel', 'updateComment']);
-    expect(calls[3].params.body).toContain(RESOLVED_MARKER);
+    expect(names).toEqual([
+      'getIssue',
+      'listComments',
+      'updateComment',
+      'removeLabel',
+      'updateComment',
+    ]);
+    expect(calls[2].params.comment_id).toBe(77);
+    const resolvingBody = renderResolvingComment();
+    expect(calls[2].params.body).toBe(resolvingBody);
+    expect(calls[3].params.name).toBe(NEEDS_INFO_LABEL);
+    expect(calls[4].params.body).toContain(RESOLVED_MARKER);
+  });
+
+  it('recovers an interrupted resolution on a later incomplete edit', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug', { 'Library version': '' }),
+      labels: [],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const comments = [
+      {
+        id: 77,
+        user: { login: 'github-actions[bot]' },
+        body: renderResolvingComment(),
+      },
+    ];
+    const { api, calls } = makeApi({ liveIssue: issue, comments });
+    await handleFor(issue, api, 'edited');
+    const names = callNames(calls);
+    expect(names).toEqual([
+      'getIssue',
+      'listComments',
+      'updateComment',
+      'addLabels',
+      'updateComment',
+    ]);
+    expect(calls[2].params.comment_id).toBe(77);
+    expect(calls[3].params.labels).toEqual([NEEDS_INFO_LABEL]);
+    expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
+  });
+
+  it('resolves a persisted resolving comment without re-removing the label', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug'),
+      labels: [],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const comments = [
+      {
+        id: 77,
+        user: { login: 'github-actions[bot]' },
+        body: renderResolvingComment(),
+      },
+    ];
+    const { api, calls } = makeApi({ liveIssue: issue, comments });
+    await handleFor(issue, api, 'edited');
+    const names = callNames(calls);
+    expect(names).toEqual(['getIssue', 'listComments', 'updateComment']);
+    const resolvedBody = renderResolvedComment();
+    expect(calls[2].params.body).toBe(resolvedBody);
   });
 
   it('reuses a resolved guidance comment when a later edit makes the issue incomplete', async () => {
@@ -496,8 +566,16 @@ describe('issue intake triage flow', () => {
     const { api, calls } = makeApi({ liveIssue, comments });
     await handleIssue({ issue: staleEventIssue, action: 'edited', repo: REPO, api });
     const names = callNames(calls);
-    expect(names).toEqual(['getIssue', 'listComments', 'removeLabel', 'updateComment']);
-    expect(calls[2].params.name).toBe(NEEDS_INFO_LABEL);
+    expect(names).toEqual([
+      'getIssue',
+      'listComments',
+      'updateComment',
+      'removeLabel',
+      'updateComment',
+    ]);
+    const resolvingBody = renderResolvingComment();
+    expect(calls[2].params.body).toBe(resolvingBody);
+    expect(calls[3].params.name).toBe(NEEDS_INFO_LABEL);
   });
 
   it('uses live issue body instead of a stale event body', async () => {

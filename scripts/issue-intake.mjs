@@ -11,6 +11,7 @@
 
 export const MISSING_MARKER = '<!-- issue-intake-missing -->';
 export const RESOLVED_MARKER = '<!-- issue-intake-resolved -->';
+export const RESOLVING_MARKER = '<!-- issue-intake-resolving -->';
 export const LABEL_PENDING_MARKER = '<!-- issue-intake-label-pending -->';
 export const LABEL_APPLIED_MARKER = '<!-- issue-intake-label-applied -->';
 export const NEEDS_INFO_LABEL = 'needs-info';
@@ -206,13 +207,13 @@ function fieldPresent(content, field) {
 function issueKind(body, labels) {
   if (labels.includes('enhancement')) return 'feature';
   if (labels.includes('bug')) return 'bug';
-  const featureHeadings = new Set([
-    'Problem or use case',
-    'Proposed solution',
-    'Alternatives considered',
-  ]);
-  const hasFeatureHeading = headingsIn(body).some(heading => featureHeadings.has(heading));
-  return hasFeatureHeading ? 'feature' : 'bug';
+  const headings = new Set(headingsIn(body));
+  const countMatches = kind => formFields(kind).filter(field => headings.has(field.heading)).length;
+  const bugMatches = countMatches('bug');
+  const featureMatches = countMatches('feature');
+  // Compare the full form signature so one user-written subheading, such as
+  // `### Proposed solution` inside a complete bug report, cannot flip the kind.
+  return featureMatches > bugMatches ? 'feature' : 'bug';
 }
 
 /**
@@ -265,12 +266,25 @@ export function renderResolvedComment() {
 }
 
 /**
+ * Build the intermediate comment persisted before removing `needs-info`.
+ * @returns Resolution-in-progress comment body.
+ */
+export function renderResolvingComment() {
+  return [MISSING_MARKER, RESOLVING_MARKER, 'The required issue fields are now present.'].join(
+    '\n',
+  );
+}
+
+/**
  * Read the label-application state from an existing missing-fields comment.
  * @param {string | undefined} body - Bot comment body.
- * @returns `pending` before label confirmation, otherwise `applied`.
+ * @returns `resolving` during resolution, `pending` before label confirmation, otherwise `applied`.
  */
 function labelStateOf(body) {
-  if (typeof body === 'string' && body.includes(LABEL_PENDING_MARKER)) return 'pending';
+  if (typeof body === 'string') {
+    if (body.includes(RESOLVING_MARKER)) return 'resolving';
+    if (body.includes(LABEL_PENDING_MARKER)) return 'pending';
+  }
   // Comments created before label-state markers are treated as applied so a
   // genuine maintainer removal still wins on later edits.
   return 'applied';
@@ -302,9 +316,10 @@ async function findGuidanceComment(api, repo, issueNumber) {
  *
  * The event payload is only used to locate the issue number; body and labels
  * are re-read from the API so stale event snapshots cannot override the
- * issue's current state. Missing-fields comments carry a hidden pending or
- * applied marker so an interrupted label write is retried on the next event,
- * while a confirmed label that a maintainer removed is left removed.
+ * issue's current state. Missing-fields comments carry hidden pending/applied
+ * markers so an interrupted label write is retried on the next event, and a
+ * resolving marker persisted before label removal so an interrupted
+ * resolution is recovered instead of looking like a maintainer override.
  * @param {{ issue: { number: number }, action?: string, repo: { owner: string, repo: string }, api: { getIssue: Function, listComments: Function, createComment: Function, updateComment: Function, addLabels: Function, removeLabel: Function } }} input - Workflow event inputs and API adapter.
  * @returns Validation outcome and whether the issue was skipped.
  */
@@ -356,6 +371,14 @@ export async function handleIssue(input) {
   }
   if (isMissingGuidance) {
     if (labels.includes(NEEDS_INFO_LABEL)) {
+      const resolvingBody = renderResolvingComment();
+      if (markerComment.body !== resolvingBody) {
+        await api.updateComment({
+          ...repo,
+          comment_id: markerComment.id,
+          body: resolvingBody,
+        });
+      }
       await api.removeLabel({ ...target, name: NEEDS_INFO_LABEL });
     }
     await api.updateComment({

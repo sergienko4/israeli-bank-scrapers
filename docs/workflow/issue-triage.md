@@ -56,9 +56,11 @@ issue event:
   Redaction confirmation. Feature requests need Institution or area, Library
   version, Problem or use case, Proposed solution, and a checked Redaction
   confirmation; `Alternatives considered` is recognized as an optional section
-  but not required. Only headings from the matching form act as section
-  boundaries outside fenced code blocks, so user-written `###` subheadings and
-  code samples stay inside their answer.
+  but not required. When labels do not identify the form, the validator picks
+  the kind whose overall heading signature matches more fields rather than
+  trusting one user-written subheading. Only headings from the matching form
+  act as section boundaries outside fenced code blocks, so user-written `###`
+  subheadings and code samples stay inside their answer.
 - Empty sections, GitHub's `_No response_` placeholder, and a fenced block that
   contains only a placeholder or no content count as missing.
 - When fields are missing, it posts one bot-owned guidance comment naming the
@@ -67,11 +69,14 @@ issue event:
   succeeds, so an interrupted run retries on the next event instead of
   misreading the unapplied label as a maintainer removal. Later edits update
   that same comment instead of posting duplicates.
-- When an edit supplies every required field, it resolves the guidance comment
-  and removes `needs-info` when present. A confirmed label that a maintainer
-  removed on an ordinary edit is left removed; reopening the issue re-applies
-  it when fields are still missing. A label applied manually to an issue the
-  validator has not flagged is left alone.
+- When an edit supplies every required field, it persists a hidden resolving
+  marker on the guidance comment before removing `needs-info`, then replaces it
+  with the resolved marker. If that sequence is interrupted, the next event
+  either finishes the resolution or re-applies `needs-info` when the issue is
+  incomplete again. A confirmed label that a maintainer removed on an ordinary
+  edit is left removed; reopening the issue re-applies it when fields are still
+  missing. A label applied manually to an issue the validator has not flagged
+  is left alone.
 - Bot-authored issues (for example the dev-tooling watch issue) and issues
   labelled `not-stale` are skipped.
 
@@ -126,9 +131,11 @@ gh issue edit <number> -R sergienko4/israeli-bank-scrapers --add-label needs-inf
 - **Cancel the clock:** remove `needs-info`. Once the bot has confirmed the
   label was applied, an ordinary edit to an issue whose fields are still
   missing will not re-add a maintainer-removed label; only a reopen re-applies
-  it. If the bot's label write was interrupted, its pending marker makes the
-  next event finish applying the label. Use `not-stale` to opt out of all issue
-  automation.
+  it. If the bot was mid-way through removing the label, its resolving marker
+  lets the next event finish removal or restore `needs-info` if the issue
+  becomes incomplete again. If the bot's label write was interrupted, its
+  pending marker makes the next event finish applying the label. Use
+  `not-stale` to opt out of all issue automation.
 - Any comment restarts the seven days, because the action measures from the
   issue's `updated_at`. That includes your own follow-ups, which errs on the
   generous side.
