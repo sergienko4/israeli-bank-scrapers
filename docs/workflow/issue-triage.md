@@ -1,16 +1,33 @@
+---
+source-files:
+  - .github/workflows/stale.yml
+  - .github/workflows/issue-intake.yml
+  - .github/ISSUE_TEMPLATE/bug_report.yml
+  - .github/ISSUE_TEMPLATE/feature_request.yml
+  - .github/ISSUE_TEMPLATE/config.yml
+  - scripts/issue-intake.mjs
+  - src/Tests/Policy/IssueIntakeWiring.test.ts
+  - src/Tests/Policy/NoResponseIssueGate.test.ts
+---
+
 # Issue triage automation
 
 > **Who this is for:** maintainers triaging incoming issues, and reporters
 > wondering why an issue was closed automatically.
 
-The repository runs two independent staleness lanes, both in
+The repository runs an intake validator for structured issue forms, plus two
+independent staleness lanes. The validator lives in
+[`.github/workflows/issue-intake.yml`](https://github.com/sergienko4/israeli-bank-scrapers/blob/{{BRANCH}}/.github/workflows/issue-intake.yml)
+and [`scripts/issue-intake.mjs`](https://github.com/sergienko4/israeli-bank-scrapers/blob/{{BRANCH}}/scripts/issue-intake.mjs);
+both lanes live in
 [`.github/workflows/stale.yml`](https://github.com/sergienko4/israeli-bank-scrapers/blob/{{BRANCH}}/.github/workflows/stale.yml).
 They exist for different reasons and must not be confused.
 
-| Lane                                          | Scope              | Trigger                         | Timing                             | Outcome                                             |
-| --------------------------------------------- | ------------------ | ------------------------------- | ---------------------------------- | --------------------------------------------------- |
-| **General inactivity** (`stale` job)          | issues **and** PRs | no activity at all              | 60 days → `Stale`, 14 more → close | closed `not_planned`                                |
-| **Awaiting the reporter** (`no-response` job) | issues only        | maintainer applies `needs-info` | 7 days of silence → close          | closed `not_planned`, labelled `closed-no-response` |
+| Mechanism                                     | Scope              | Trigger                    | Timing                             | Outcome                                                                                                  |
+| --------------------------------------------- | ------------------ | -------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Intake validation** (`issue-intake.yml`)    | issues only        | opened, edited or reopened | immediately                        | missing fields → guidance comment + `needs-info`; complete edit → comment resolved, `needs-info` removed |
+| **General inactivity** (`stale` job)          | issues **and** PRs | no activity at all         | 60 days → `Stale`, 14 more → close | closed `not_planned`                                                                                     |
+| **Awaiting the reporter** (`no-response` job) | issues only        | `needs-info` is applied    | 7 days of silence → close          | closed `not_planned`, labelled `closed-no-response`                                                      |
 
 `needs: stale` orders the two jobs inside a run, and a `stale-issues`
 concurrency group stops two runs overlapping — a manual dispatch landing on top
@@ -23,6 +40,35 @@ from `updated_at`, and seven days elapses before sixty, so an issue carrying
 deliberately _not_ made to skip `needs-info`, because that would remove the
 only backstop if the fast lane ever stopped firing.
 
+## Issue intake validation
+
+The GitHub issue forms and `blank_issues_enabled: false` enforce required
+fields in the web UI, but issues created through the API bypass the forms. The
+intake workflow closes that gap on every `opened`, `edited` and `reopened`
+issue event:
+
+- It expects the `###` headings rendered by the matching form. Bug reports
+  need Institution or area, Library version, Node.js version and OS, Account
+  type, What happened?, Steps to reproduce, Relevant trace logs, and a checked
+  Redaction confirmation. Feature requests need Institution or area, Library
+  version, Problem or use case, Proposed solution, and a checked Redaction
+  confirmation.
+- Empty sections and GitHub's `_No response_` placeholder count as missing.
+- When fields are missing, it posts one bot-owned guidance comment naming the
+  missing headings and applies `needs-info`. Later edits update that same
+  comment instead of posting duplicates.
+- When an edit supplies every required field, it resolves the guidance comment
+  and removes `needs-info` when present. A label applied manually to an issue
+  the validator has not flagged is left alone.
+- Bot-authored issues (for example the dev-tooling watch issue) and issues
+  labelled `not-stale` are skipped.
+
+The workflow only requests `contents: read` for checking out the default
+branch without credentials and `issues: write` for comments and labels. It
+passes the event payload to Node through the API adapter; no issue body text is
+interpolated into shell commands or the workflow file, and the guidance comment
+is built from the fixed schema headings only.
+
 ## The label is the state machine
 
 `actions/stale` decides staleness from `updated_at`. It knows an issue is
@@ -32,9 +78,9 @@ that missing half: the seven-day clock runs only while the label is present.
 ```mermaid
 stateDiagram-v2
     [*] --> Open
-    Open --> AwaitingReporter: maintainer adds needs-info
+    Open --> AwaitingReporter: intake validator or maintainer adds needs-info
     AwaitingReporter --> AwaitingReporter: anyone comments<br/>(clock restarts)
-    AwaitingReporter --> Open: maintainer removes needs-info
+    AwaitingReporter --> Open: maintainer removes needs-info, or<br/>complete edit clears bot-applied label
     AwaitingReporter --> Closed: 7 days of silence
     Closed --> Open: maintainer reopens on request
 ```
@@ -48,10 +94,12 @@ One consequence follows, and it is enforced by
   over one marker.
 
 A reply from anyone restarts the clock on its own: the action measures
-inactivity from the issue's `updated_at`, which a comment bumps. The label is
-not removed automatically, though, so once you have your answer, **remove
-`needs-info`** — otherwise a later quiet week closes an issue that was in fact
-answered.
+inactivity from the issue's `updated_at`, which a comment bumps. The stale
+lane does not remove the label automatically, though, so once you have your
+answer, **remove `needs-info`** — otherwise a later quiet week closes an issue
+that was in fact answered. The intake validator removes it automatically only
+when it resolves its own missing-fields guidance comment after the required
+fields become complete.
 
 ## For maintainers
 
@@ -61,10 +109,11 @@ Ask for what you need, then apply the label:
 gh issue edit <number> -R sergienko4/israeli-bank-scrapers --add-label needs-info
 ```
 
-- **Opt an issue out entirely:** add `not-stale`. Both lanes honour it.
-- **Cancel the clock:** remove `needs-info`. Nothing removes it for you — do
-  this once you have your answer, or a later quiet week will close an issue
-  that was in fact answered.
+- **Opt an issue out entirely:** add `not-stale`. The intake validator and
+  both lanes honour it.
+- **Cancel the clock:** remove `needs-info`. An ordinary edit to an issue whose
+  fields are still missing will not re-add a maintainer-removed label; only a
+  reopen re-applies it. Use `not-stale` to opt out of all issue automation.
 - Any comment restarts the seven days, because the action measures from the
   issue's `updated_at`. That includes your own follow-ups, which errs on the
   generous side.
@@ -73,10 +122,13 @@ gh issue edit <number> -R sergienko4/israeli-bank-scrapers --add-label needs-inf
 
 ## For reporters
 
-If your issue was closed with `closed-no-response`, nothing is lost. Add the
-information that was requested and ask for it to be reopened; the history is
-intact. The closure means only that we could not investigate without those
-details.
+If the issue was opened outside the forms (for example through the API), the
+intake bot will comment with the missing `###` sections. Edit the issue body to
+add them and save; the bot then resolves its comment and removes `needs-info`
+when present. If your issue was closed with `closed-no-response`, nothing is
+lost: add the information that was requested and ask for it to be reopened;
+the history is intact. The closure means only that we could not investigate
+without those details.
 
 ## Why "7 days" is configured as 7 + 0
 
@@ -108,5 +160,12 @@ event an outside contributor can trigger — and the lane requests just
 `issues: write`. No attacker-controlled text reaches a shell: the job is a
 single pinned action invocation with no `run:` step.
 
-The workflow is audited by the `zizmor` gate described in
-[Code scanning triage](code-scanning.md), and passes with no findings.
+`issue-intake.yml` does run on issue events an outside contributor can trigger,
+so it keeps its permissions narrow (`contents: read`, `issues: write`), checks
+out the default branch with `persist-credentials: false`, and runs no shell
+step. The issue body stays in JavaScript data and is never embedded in the
+workflow, a shell command, or a comment; comments contain only the fixed
+schema field names and headings.
+
+Both workflows are audited by the `zizmor` gate described in
+[Code scanning triage](code-scanning.md).

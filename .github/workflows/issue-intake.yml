@@ -1,0 +1,61 @@
+name: Issue Intake
+
+# GitHub issue forms enforce required fields in the web UI, and blank issues
+# are disabled, but issues created through the API bypass the form. This
+# workflow runs the same required-field check on every issue event, adds
+# `needs-info` with one guidance comment when fields are missing, and removes
+# the label once an edit makes the issue complete. Bot-authored issues and
+# `not-stale` are exempt, matching the staleness lanes in stale.yml.
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+
+permissions: {}
+
+concurrency:
+  group: issue-intake-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate issue fields
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check required issue fields
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { handleIssue } = await import(
+              `${process.env.GITHUB_WORKSPACE}/scripts/issue-intake.mjs`
+            );
+            const result = await handleIssue({
+              issue: context.payload.issue,
+              action: context.payload.action,
+              repo: context.repo,
+              api: {
+                listComments: params => github.paginate(github.rest.issues.listComments, params),
+                createComment: params => github.rest.issues.createComment(params),
+                updateComment: params => github.rest.issues.updateComment(params),
+                addLabels: params => github.rest.issues.addLabels(params),
+                removeLabel: params => github.rest.issues.removeLabel(params),
+              },
+            });
+            if (result.skipped) {
+              core.info('Issue intake skipped: bot author or not-stale label.');
+              return;
+            }
+            if (result.missing.length > 0) {
+              core.info(`Issue is missing required fields: ${result.missing.join(', ')}`);
+              return;
+            }
+            core.info('Issue contains all required fields.');
