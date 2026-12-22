@@ -11,12 +11,13 @@
  * Rules:
  *   IIW-1  the issue template config disables blank issues
  *   IIW-2  each form's rendered headings match the validator schema
- *   IIW-3  the workflow watches open/edit/reopen events and reopened runs
- *          preempt older runs while edits queue behind them
+ *   IIW-3  the workflow watches open/edit/reopen events
  *   IIW-4  the root grants nothing; the job reads contents and writes issues
  *   IIW-5  actions are pinned by commit and the script runs from default branch
  *   IIW-6  the workflow uses the intake module and has no shell step
  *   IIW-7  the workflow re-reads the live issue through the API
+ *   IIW-8  runs for one issue all wait their turn, so a later edit cannot
+ *          cancel or replace the reopen run that restores `needs-info`
  */
 
 import { readFileSync } from 'node:fs';
@@ -50,7 +51,8 @@ interface IWorkflowDoc {
   readonly permissions?: object;
   readonly concurrency?: {
     readonly group?: string;
-    readonly 'cancel-in-progress'?: boolean | string;
+    readonly queue?: string;
+    readonly 'cancel-in-progress'?: boolean;
   };
   readonly jobs: Record<
     string,
@@ -141,10 +143,6 @@ describe('issue intake workflow', () => {
     const triggers = Object.keys(WORKFLOW.on ?? {});
     expect(triggers).toEqual(['issues']);
     expect(WORKFLOW.on?.issues?.types).toEqual(['opened', 'edited', 'reopened']);
-    expect(WORKFLOW.concurrency).toEqual({
-      group: 'issue-intake-${{ github.event.issue.number }}',
-      'cancel-in-progress': "${{ github.event.action == 'reopened' }}",
-    });
   });
 
   it('[IIW-4] grants only contents read and issues write', () => {
@@ -179,5 +177,13 @@ describe('issue intake workflow', () => {
     expect(script).toContain('getIssue');
     expect(script).toContain('github.rest.issues.get');
     expect(script).not.toContain('issue: context.payload.issue,');
+  });
+
+  it('[IIW-8] queues every run for one issue without cancelling any', () => {
+    expect(WORKFLOW.concurrency).toEqual({
+      group: 'issue-intake-${{ github.event.issue.number }}',
+      queue: 'max',
+      'cancel-in-progress': false,
+    });
   });
 });

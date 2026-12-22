@@ -77,11 +77,13 @@ issue event:
   either finishes the resolution or re-applies `needs-info` when the issue is
   incomplete again. A confirmed label that a maintainer removed on an ordinary
   edit is left removed; reopening the issue re-applies it when fields are still
-  missing. The concurrency group gives reopened runs priority: a reopen
-  preempts older edits and starts immediately while edits queue behind it, so a
-  later edit cannot cancel reopen handling before the label is re-applied after
-  auto-closure. A label applied manually to an issue the validator has not
-  flagged is left alone.
+  missing. A label applied manually to an issue the validator has not flagged
+  is left alone.
+- Runs for the same issue wait in one queue (`queue: max`, up to 100 runs)
+  instead of cancelling each other. By default GitHub keeps only one waiting
+  run, so a later edit could replace the reopen run that restores `needs-info`
+  after an automatic closure. The result does not depend on the order in which
+  the queued runs start.
 - Bot-authored issues (for example the dev-tooling watch issue) and issues
   labelled `not-stale` are skipped.
 

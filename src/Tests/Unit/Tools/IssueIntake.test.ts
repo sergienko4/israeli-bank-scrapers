@@ -384,33 +384,39 @@ describe('issue intake triage flow', () => {
     expect(updatedBody).not.toContain('seven days');
   });
 
-  it('re-applies needs-info on reopen when fields are still missing', async () => {
-    const issue: IIssueInput = {
-      number: 12,
-      body: bodyOf('bug', { 'Account type': '' }),
-      labels: [],
-      user: { type: 'User', login: 'reporter' },
-    };
-    const comments = [
-      {
-        id: 77,
-        user: { login: 'github-actions[bot]' },
-        body: renderMissingComment('bug', ['Account type'], 'applied'),
-      },
-    ];
-    const { api, calls } = makeApi({ liveIssue: issue, comments });
-    await handleFor(issue, api, 'reopened');
-    const names = callNames(calls);
-    expect(names).toEqual([
-      'getIssue',
-      'listComments',
-      'updateComment',
-      'addLabels',
-      'updateComment',
-    ]);
-    expect(calls[2].params.body).toContain(LABEL_PENDING_MARKER);
-    expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
-  });
+  // Queued runs are not strictly ordered, so an edit may reach the comment
+  // before the reopen does and leave it `preserved`.
+  it.each(['applied', 'preserved'] as const)(
+    're-applies needs-info on reopen when fields are still missing (%s comment)',
+    async labelState => {
+      const issue: IIssueInput = {
+        number: 12,
+        body: bodyOf('bug', { 'Account type': '' }),
+        labels: [],
+        user: { type: 'User', login: 'reporter' },
+      };
+      const comments = [
+        {
+          id: 77,
+          user: { login: 'github-actions[bot]' },
+          body: renderMissingComment('bug', ['Account type'], labelState),
+        },
+      ];
+      const { api, calls } = makeApi({ liveIssue: issue, comments });
+      await handleFor(issue, api, 'reopened');
+      const names = callNames(calls);
+      expect(names).toEqual([
+        'getIssue',
+        'listComments',
+        'updateComment',
+        'addLabels',
+        'updateComment',
+      ]);
+      expect(calls[2].params.body).toContain(LABEL_PENDING_MARKER);
+      expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
+      expect(calls[4].params.body).toContain('The `needs-info` label has been added');
+    },
+  );
 
   it('removes needs-info and resolves the comment once the issue is complete', async () => {
     const issue: IIssueInput = {
