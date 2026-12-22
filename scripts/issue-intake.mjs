@@ -11,6 +11,8 @@
 
 export const MISSING_MARKER = '<!-- issue-intake-missing -->';
 export const RESOLVED_MARKER = '<!-- issue-intake-resolved -->';
+export const LABEL_PENDING_MARKER = '<!-- issue-intake-label-pending -->';
+export const LABEL_APPLIED_MARKER = '<!-- issue-intake-label-applied -->';
 export const NEEDS_INFO_LABEL = 'needs-info';
 export const NOT_STALE_LABEL = 'not-stale';
 
@@ -33,8 +35,18 @@ const FEATURE_FIELDS = [
   { heading: 'Library version' },
   { heading: 'Problem or use case' },
   { heading: 'Proposed solution' },
+  { heading: 'Alternatives considered', optional: true },
   { heading: 'Redaction confirmation', checkbox: true },
 ];
+
+/**
+ * All sections rendered by one issue form, including optional inputs.
+ * @param {'bug' | 'feature'} kind - Issue form kind.
+ * @returns Field definitions in template order.
+ */
+export function formFields(kind) {
+  return kind === 'feature' ? FEATURE_FIELDS : BUG_FIELDS;
+}
 
 /**
  * Required sections for one issue form.
@@ -42,7 +54,7 @@ const FEATURE_FIELDS = [
  * @returns Required field definitions in display order.
  */
 export function requiredFields(kind) {
-  return kind === 'feature' ? FEATURE_FIELDS : BUG_FIELDS;
+  return formFields(kind).filter(field => field.optional !== true);
 }
 
 /**
@@ -65,16 +77,82 @@ export function isBotIssue(issue) {
 }
 
 /**
- * Split a rendered issue-form body into heading sections.
+ * Parse the opening fence of a Markdown code block.
+ * @param {string} line - One body line.
+ * @returns Fence character and length, or null when the line is not a fence.
+ */
+function fenceOpen(line) {
+  const match = /^\s*(`{3,}|~{3,})(.*)$/u.exec(line);
+  if (match === null) return null;
+  // CommonMark treats a backtick sequence with a backtick in its info string
+  // as inline code, not as a fenced block opener.
+  if (match[1][0] === '`' && match[2].includes('`')) return null;
+  return { char: match[1][0], length: match[1].length };
+}
+
+/**
+ * Whether a line closes an open Markdown fence.
+ * @param {string} line - One body line.
+ * @param {{ char: string, length: number }} fence - Open fence.
+ * @returns True when the line closes the fence.
+ */
+function fenceClose(line, fence) {
+  const match = /^\s*(`{3,}|~{3,})\s*$/u.exec(line);
+  return match !== null && match[1][0] === fence.char && match[1].length >= fence.length;
+}
+
+/**
+ * Collect `###` headings rendered outside fenced code blocks.
  * @param {string} body - Issue body text.
+ * @returns Heading texts in document order.
+ */
+function headingsIn(body) {
+  const headings = [];
+  let fence = null;
+  for (const line of body.split(/\r?\n/u)) {
+    if (fence !== null) {
+      if (fenceClose(line, fence)) fence = null;
+      continue;
+    }
+    const open = fenceOpen(line);
+    if (open !== null) {
+      fence = open;
+      continue;
+    }
+    const heading = /^###\s+(.+?)\s*$/u.exec(line);
+    if (heading !== null) headings.push(heading[1]);
+  }
+  return headings;
+}
+
+/**
+ * Split a rendered issue-form body into recognized form sections.
+ *
+ * Only headings from the matching form act as boundaries, and headings inside
+ * fenced code blocks stay part of their section content. User-written `###`
+ * subheadings inside an answer therefore cannot truncate that answer.
+ * @param {string} body - Issue body text.
+ * @param {ReadonlySet<string>} recognized - Form headings for the matched kind.
  * @returns Map from heading text to trimmed section content.
  */
-function sectionsOf(body) {
+function sectionsOf(body, recognized) {
   const sections = new Map();
   let active = null;
+  let fence = null;
   for (const line of body.split(/\r?\n/u)) {
+    if (fence !== null) {
+      if (fenceClose(line, fence)) fence = null;
+      if (active !== null) sections.get(active).push(line);
+      continue;
+    }
+    const open = fenceOpen(line);
+    if (open !== null) {
+      fence = open;
+      if (active !== null) sections.get(active).push(line);
+      continue;
+    }
     const heading = /^###\s+(.+?)\s*$/u.exec(line);
-    if (heading) {
+    if (heading !== null && recognized.has(heading[1])) {
       active = heading[1];
       sections.set(active, []);
       continue;
@@ -86,6 +164,26 @@ function sectionsOf(body) {
 }
 
 /**
+ * Strip a single code fence enclosing an entire section value.
+ * @param {string} text - Trimmed section content.
+ * @returns Content inside the enclosing fence, or the original text.
+ */
+function stripEnclosingFence(text) {
+  const lines = text.split('\n');
+  let start = 0;
+  while (start < lines.length && lines[start].trim() === '') start++;
+  let end = lines.length - 1;
+  while (end > start && lines[end].trim() === '') end--;
+  if (start >= end) return text.trim();
+  const open = fenceOpen(lines[start]);
+  if (open === null || !fenceClose(lines[end], open)) return text;
+  return lines
+    .slice(start + 1, end)
+    .join('\n')
+    .trim();
+}
+
+/**
  * Whether a rendered section supplies a value.
  * @param {string | undefined} content - Section body.
  * @param {{ checkbox?: boolean }} field - Field rules.
@@ -93,7 +191,7 @@ function sectionsOf(body) {
  */
 function fieldPresent(content, field) {
   if (typeof content !== 'string') return false;
-  const text = content.trim();
+  const text = stripEnclosingFence(content.trim());
   if (text === '' || text.toLowerCase() === NO_RESPONSE) return false;
   if (field.checkbox === true) return /(?:^|\n)\s*-\s*\[[xX]\]\s*\S/u.test(text);
   return true;
@@ -108,8 +206,13 @@ function fieldPresent(content, field) {
 function issueKind(body, labels) {
   if (labels.includes('enhancement')) return 'feature';
   if (labels.includes('bug')) return 'bug';
-  const featureHeading = /^###\s+(?:Problem or use case|Proposed solution)\s*$/mu.test(body);
-  return featureHeading ? 'feature' : 'bug';
+  const featureHeadings = new Set([
+    'Problem or use case',
+    'Proposed solution',
+    'Alternatives considered',
+  ]);
+  const hasFeatureHeading = headingsIn(body).some(heading => featureHeadings.has(heading));
+  return hasFeatureHeading ? 'feature' : 'bug';
 }
 
 /**
@@ -121,7 +224,8 @@ export function validateIssue(input) {
   const body = typeof input.body === 'string' ? input.body : '';
   const labels = labelNames(input.labels ?? []);
   const kind = issueKind(body, labels);
-  const sections = sectionsOf(body);
+  const recognized = new Set(formFields(kind).map(field => field.heading));
+  const sections = sectionsOf(body, recognized);
   const missing = requiredFields(kind)
     .filter(field => !fieldPresent(sections.get(field.heading), field))
     .map(field => field.heading);
@@ -132,13 +236,16 @@ export function validateIssue(input) {
  * Build the comment listing missing form fields.
  * @param {'bug' | 'feature'} kind - Issue form kind.
  * @param {readonly string[]} missing - Missing field headings.
+ * @param {'pending' | 'applied'} [labelState] - Whether `needs-info` is still being applied.
  * @returns Guidance comment body.
  */
-export function renderMissingComment(kind, missing) {
+export function renderMissingComment(kind, missing, labelState = 'pending') {
   const formName = kind === 'feature' ? 'feature request' : 'bug report';
   const fields = missing.map(heading => `- ${heading}`).join('\n');
+  const stateMarker = labelState === 'applied' ? LABEL_APPLIED_MARKER : LABEL_PENDING_MARKER;
   return [
     MISSING_MARKER,
+    stateMarker,
     `Thanks for opening this issue. Some required information from the ${formName} form is missing:`,
     '',
     fields,
@@ -155,6 +262,18 @@ export function renderMissingComment(kind, missing) {
  */
 export function renderResolvedComment() {
   return [RESOLVED_MARKER, 'The required issue fields are now present.'].join('\n');
+}
+
+/**
+ * Read the label-application state from an existing missing-fields comment.
+ * @param {string | undefined} body - Bot comment body.
+ * @returns `pending` before label confirmation, otherwise `applied`.
+ */
+function labelStateOf(body) {
+  if (typeof body === 'string' && body.includes(LABEL_PENDING_MARKER)) return 'pending';
+  // Comments created before label-state markers are treated as applied so a
+  // genuine maintainer removal still wins on later edits.
+  return 'applied';
 }
 
 /**
@@ -180,11 +299,18 @@ async function findGuidanceComment(api, repo, issueNumber) {
 
 /**
  * Validate one issue and apply the matching label and comment changes.
- * @param {{ issue: { number: number, body?: string, labels?: readonly (string | { name?: string })[], user?: { type?: string, login?: string } }, action?: string, repo: { owner: string, repo: string }, api: { listComments: Function, createComment: Function, updateComment: Function, addLabels: Function, removeLabel: Function } }} input - Workflow event inputs and API adapter.
+ *
+ * The event payload is only used to locate the issue number; body and labels
+ * are re-read from the API so stale event snapshots cannot override the
+ * issue's current state. Missing-fields comments carry a hidden pending or
+ * applied marker so an interrupted label write is retried on the next event,
+ * while a confirmed label that a maintainer removed is left removed.
+ * @param {{ issue: { number: number }, action?: string, repo: { owner: string, repo: string }, api: { getIssue: Function, listComments: Function, createComment: Function, updateComment: Function, addLabels: Function, removeLabel: Function } }} input - Workflow event inputs and API adapter.
  * @returns Validation outcome and whether the issue was skipped.
  */
 export async function handleIssue(input) {
-  const { issue, action, repo, api } = input;
+  const { issue: eventIssue, action, repo, api } = input;
+  const issue = await api.getIssue({ ...repo, issue_number: eventIssue.number });
   const labels = labelNames(issue.labels ?? []);
   if (isBotIssue(issue) || labels.includes(NOT_STALE_LABEL)) {
     return { skipped: true, kind: null, missing: [] };
@@ -197,16 +323,35 @@ export async function handleIssue(input) {
     markerComment !== undefined && markerComment.body?.includes(RESOLVED_MARKER) === true;
   const target = { ...repo, issue_number: issue.number };
   if (missing.length > 0) {
-    const body = renderMissingComment(kind, missing);
-    if (markerComment === undefined) {
-      await api.createComment({ ...target, body });
-    } else if (markerComment.body !== body) {
-      await api.updateComment({ ...repo, comment_id: markerComment.id, body });
+    const hasNeedsInfo = labels.includes(NEEDS_INFO_LABEL);
+    const labelState = isMissingGuidance ? labelStateOf(markerComment.body) : 'none';
+    const maintainerRemoved =
+      isMissingGuidance && labelState === 'applied' && !hasNeedsInfo && action !== 'reopened';
+    const addLabel = !hasNeedsInfo && !maintainerRemoved;
+    let commentId = markerComment?.id;
+    const currentBody = markerComment?.body;
+    if (addLabel) {
+      const pendingBody = renderMissingComment(kind, missing, 'pending');
+      if (commentId === undefined) {
+        const created = await api.createComment({ ...target, body: pendingBody });
+        commentId = created.id;
+      } else if (currentBody !== pendingBody) {
+        await api.updateComment({ ...repo, comment_id: commentId, body: pendingBody });
+      }
+      await api.addLabels({ ...target, labels: [NEEDS_INFO_LABEL] });
+      await api.updateComment({
+        ...repo,
+        comment_id: commentId,
+        body: renderMissingComment(kind, missing, 'applied'),
+      });
+    } else {
+      const appliedBody = renderMissingComment(kind, missing, 'applied');
+      if (commentId === undefined) {
+        await api.createComment({ ...target, body: appliedBody });
+      } else if (currentBody !== appliedBody) {
+        await api.updateComment({ ...repo, comment_id: commentId, body: appliedBody });
+      }
     }
-    const shouldLabel =
-      !labels.includes(NEEDS_INFO_LABEL) &&
-      (markerComment === undefined || isResolvedGuidance || action === 'reopened');
-    if (shouldLabel) await api.addLabels({ ...target, labels: [NEEDS_INFO_LABEL] });
     return { skipped: false, kind, missing };
   }
   if (isMissingGuidance) {

@@ -3,10 +3,14 @@
  */
 
 import {
+  formFields,
   handleIssue,
+  type IIssueInput,
   type IIssueIntakeApi,
   isBotIssue,
   type IssueKind,
+  LABEL_APPLIED_MARKER,
+  LABEL_PENDING_MARKER,
   MISSING_MARKER,
   NEEDS_INFO_LABEL,
   NOT_STALE_LABEL,
@@ -28,6 +32,12 @@ interface IMarkerComment {
   readonly body?: string;
 }
 
+interface IFakeApiOptions {
+  readonly liveIssue: IIssueInput;
+  readonly comments?: readonly IMarkerComment[];
+  readonly failAddLabels?: boolean;
+}
+
 /**
  * Renders a complete form-shaped body for one issue kind.
  * @param kind - Issue form kind.
@@ -35,7 +45,7 @@ interface IMarkerComment {
  * @returns Markdown body with rendered `###` sections.
  */
 function bodyOf(kind: IssueKind, overrides: Readonly<Record<string, string>> = {}): string {
-  const sections = requiredFields(kind).map(field => {
+  const sections = formFields(kind).map(field => {
     const fallback =
       field.checkbox === true ? '- [X] I removed sensitive data.' : 'synthetic-value';
     const value = overrides[field.heading] ?? fallback;
@@ -58,23 +68,19 @@ function recordCall(calls: IRecordedCall[], name: string): (params: object) => P
 }
 
 /**
- * Builds a recording fake of the issue API.
- * @param comments - Existing comments.
- * @returns API adapter and recorded calls.
+ * Creates a recording `getIssue` stub returning a fixed live issue.
+ * @param calls - Shared recorded call list.
+ * @param liveIssue - Issue returned for every lookup.
+ * @returns A function that records its params and resolves the live issue.
  */
-function makeApi(comments: readonly IMarkerComment[] = []): {
-  api: IIssueIntakeApi;
-  calls: IRecordedCall[];
-} {
-  const calls: IRecordedCall[] = [];
-  const api: IIssueIntakeApi = {
-    listComments: recordListComments(calls, comments),
-    createComment: recordCall(calls, 'createComment'),
-    updateComment: recordCall(calls, 'updateComment'),
-    addLabels: recordCall(calls, 'addLabels'),
-    removeLabel: recordCall(calls, 'removeLabel'),
+function recordGetIssue(
+  calls: IRecordedCall[],
+  liveIssue: IIssueInput,
+): IIssueIntakeApi['getIssue'] {
+  return (params): Promise<IIssueInput> => {
+    calls.push({ name: 'getIssue', params: { ...params } });
+    return Promise.resolve(liveIssue);
   };
-  return { api, calls };
 }
 
 /**
@@ -93,6 +99,54 @@ function recordListComments(
   };
 }
 
+/**
+ * Creates a `createComment` stub that resolves a fixed comment id.
+ * @param calls - Shared recorded call list.
+ * @returns A function that records its params and resolves the created comment.
+ */
+function recordCreateComment(calls: IRecordedCall[]): IIssueIntakeApi['createComment'] {
+  return (params): Promise<{ readonly id: number }> => {
+    calls.push({ name: 'createComment', params: { ...params } });
+    return Promise.resolve({ id: 88 });
+  };
+}
+
+/**
+ * Creates an `addLabels` stub that optionally fails.
+ * @param calls - Shared recorded call list.
+ * @param fail - Whether to reject like an interrupted label write.
+ * @returns A function that records its params and resolves or rejects.
+ */
+function recordAddLabels(calls: IRecordedCall[], fail: boolean): IIssueIntakeApi['addLabels'] {
+  return (params): Promise<unknown> => {
+    calls.push({ name: 'addLabels', params: { ...params } });
+    if (fail) return Promise.reject(new Error('synthetic label failure'));
+    return Promise.resolve({});
+  };
+}
+
+/**
+ * Builds a recording fake of the issue API.
+ * @param options - Live issue fixture and optional comment/failure controls.
+ * @returns API adapter and recorded calls.
+ */
+function makeApi(options: IFakeApiOptions): {
+  api: IIssueIntakeApi;
+  calls: IRecordedCall[];
+} {
+  const calls: IRecordedCall[] = [];
+  const comments = options.comments ?? [];
+  const api: IIssueIntakeApi = {
+    getIssue: recordGetIssue(calls, options.liveIssue),
+    listComments: recordListComments(calls, comments),
+    createComment: recordCreateComment(calls),
+    updateComment: recordCall(calls, 'updateComment'),
+    addLabels: recordAddLabels(calls, options.failAddLabels === true),
+    removeLabel: recordCall(calls, 'removeLabel'),
+  };
+  return { api, calls };
+}
+
 const REPO = { owner: 'synthetic-owner', repo: 'synthetic-repo' } as const;
 
 /**
@@ -102,6 +156,27 @@ const REPO = { owner: 'synthetic-owner', repo: 'synthetic-repo' } as const;
  */
 function callNames(calls: readonly IRecordedCall[]): readonly string[] {
   return calls.map(call => call.name);
+}
+
+interface IHandleResult {
+  readonly skipped: boolean;
+  readonly kind: IssueKind | null;
+  readonly missing: readonly string[];
+}
+
+/**
+ * Sends one issue event to the intake handler.
+ * @param issue - Issue payload used to locate the live issue.
+ * @param api - Fake issue API.
+ * @param action - Issue event action.
+ * @returns Handler result.
+ */
+function handleFor(
+  issue: IIssueInput,
+  api: IIssueIntakeApi,
+  action: string,
+): Promise<IHandleResult> {
+  return handleIssue({ issue: { number: issue.number }, action, repo: REPO, api });
 }
 
 describe('issue intake validation', () => {
@@ -136,6 +211,54 @@ describe('issue intake validation', () => {
     expect(inferred.kind).toBe('feature');
   });
 
+  it('keeps optional feature sections out of required checks', () => {
+    const optional = formFields('feature').find(
+      field => field.heading === 'Alternatives considered',
+    );
+    expect(optional?.optional).toBe(true);
+    const requiredHeadings = requiredFields('feature').map(field => field.heading);
+    expect(requiredHeadings).not.toContain('Alternatives considered');
+    const body = bodyOf('feature', { 'Alternatives considered': '_No response_' });
+    const result = validateIssue({ body, labels: ['enhancement'] });
+    expect(result.missing).toEqual([]);
+  });
+
+  it('keeps user-written subheadings inside a filled section', () => {
+    const body = bodyOf('bug', {
+      'What happened?': '### Actual behavior\n\nThe scraper logs in and then fails.',
+    });
+    const result = validateIssue({ body, labels: ['bug'] });
+    expect(result.missing).toEqual([]);
+  });
+
+  it('ignores headings inside fenced code blocks', () => {
+    const fencedBody = `${bodyOf('bug')}\n\n\`\`\`text\n### Redaction confirmation\n\`\`\``;
+    const fenced = validateIssue({ body: fencedBody, labels: ['bug'] });
+    expect(fenced.missing).toEqual([]);
+    const inferred = validateIssue({
+      body: '```text\n### Proposed solution\n```\nThe scraper fails.',
+    });
+    expect(inferred.kind).toBe('bug');
+  });
+
+  it('treats fenced empty and no-response sections as missing', () => {
+    const placeholder = validateIssue({
+      body: bodyOf('bug', { 'Relevant trace logs': '```text\n_No response_\n```' }),
+      labels: ['bug'],
+    });
+    const emptyFence = validateIssue({
+      body: bodyOf('bug', { 'Relevant trace logs': '```text\n```' }),
+      labels: ['bug'],
+    });
+    const realLog = validateIssue({
+      body: bodyOf('bug', { 'Relevant trace logs': '```text\n[runStep] START\n```' }),
+      labels: ['bug'],
+    });
+    expect(placeholder.missing).toEqual(['Relevant trace logs']);
+    expect(emptyFence.missing).toEqual(['Relevant trace logs']);
+    expect(realLog.missing).toEqual([]);
+  });
+
   it('defaults an unlabeled free-form issue to the bug form', () => {
     const result = validateIssue({ body: 'The scraper fails with login error.' });
     expect(result.kind).toBe('bug');
@@ -147,6 +270,7 @@ describe('issue intake validation', () => {
     const missing = renderMissingComment('bug', ['Library version', 'Relevant trace logs']);
     const resolved = renderResolvedComment();
     expect(missing).toContain(MISSING_MARKER);
+    expect(missing).toContain(LABEL_PENDING_MARKER);
     expect(missing).toContain('bug report form');
     expect(missing).toContain('- Library version');
     expect(missing).toContain('- Relevant trace logs');
@@ -164,124 +288,134 @@ describe('issue intake validation', () => {
 });
 
 describe('issue intake triage flow', () => {
-  it('comments once and applies needs-info when fields are missing', async () => {
-    const { api, calls } = makeApi();
-    const result = await handleIssue({
-      issue: {
-        number: 12,
-        body: bodyOf('bug', { 'Library version': '' }),
-        labels: ['bug'],
-        user: { type: 'User', login: 'reporter' },
-      },
-      action: 'opened',
-      repo: REPO,
-      api,
-    });
+  it('comments once, applies needs-info and marks the comment applied', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug', { 'Library version': '' }),
+      labels: ['bug'],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const { api, calls } = makeApi({ liveIssue: issue });
+    const result = await handleFor(issue, api, 'opened');
     expect(result).toEqual({ skipped: false, kind: 'bug', missing: ['Library version'] });
     const names = callNames(calls);
-    expect(names).toEqual(['listComments', 'createComment', 'addLabels']);
-    expect(calls[1].params.body).toContain(MISSING_MARKER);
-    expect(calls[2].params.labels).toEqual([NEEDS_INFO_LABEL]);
+    expect(names).toEqual([
+      'getIssue',
+      'listComments',
+      'createComment',
+      'addLabels',
+      'updateComment',
+    ]);
+    expect(calls[2].params.body).toContain(MISSING_MARKER);
+    expect(calls[2].params.body).toContain(LABEL_PENDING_MARKER);
+    expect(calls[3].params.labels).toEqual([NEEDS_INFO_LABEL]);
+    expect(calls[4].params.comment_id).toBe(88);
+    expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
   });
 
   it('updates the existing guidance comment without duplicating it or re-labelling', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug', { 'Account type': '' }),
+      labels: [NEEDS_INFO_LABEL],
+      user: { type: 'User', login: 'reporter' },
+    };
     const comments = [
       {
         id: 77,
         user: { login: 'github-actions[bot]' },
-        body: `${MISSING_MARKER}\nold list`,
+        body: renderMissingComment('bug', ['Library version'], 'applied'),
       },
     ];
-    const { api, calls } = makeApi(comments);
-    await handleIssue({
-      issue: {
-        number: 12,
-        body: bodyOf('bug', { 'Account type': '' }),
-        labels: [NEEDS_INFO_LABEL],
-        user: { type: 'User', login: 'reporter' },
-      },
-      action: 'edited',
-      repo: REPO,
-      api,
-    });
+    const { api, calls } = makeApi({ liveIssue: issue, comments });
+    await handleFor(issue, api, 'edited');
     const names = callNames(calls);
-    expect(names).toEqual(['listComments', 'updateComment']);
-    expect(calls[1].params.comment_id).toBe(77);
-    const updatedBody = String(calls[1].params.body);
+    expect(names).toEqual(['getIssue', 'listComments', 'updateComment']);
+    expect(calls[2].params.comment_id).toBe(77);
+    const updatedBody = String(calls[2].params.body);
     expect(updatedBody).toContain('Account type');
+    expect(updatedBody).toContain(LABEL_APPLIED_MARKER);
   });
 
   it('respects a maintainer who removed needs-info on an edited flagged issue', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug', { 'Account type': '' }),
+      labels: [],
+      user: { type: 'User', login: 'reporter' },
+    };
     const comments = [
       {
         id: 77,
         user: { login: 'github-actions[bot]' },
-        body: `${MISSING_MARKER}\nold list`,
+        body: renderMissingComment('bug', ['Library version'], 'applied'),
       },
     ];
-    const { api, calls } = makeApi(comments);
-    await handleIssue({
-      issue: {
-        number: 12,
-        body: bodyOf('bug', { 'Account type': '' }),
-        labels: [],
-        user: { type: 'User', login: 'reporter' },
-      },
-      action: 'edited',
-      repo: REPO,
-      api,
-    });
+    const { api, calls } = makeApi({ liveIssue: issue, comments });
+    await handleFor(issue, api, 'edited');
     const names = callNames(calls);
     expect(names).not.toContain('addLabels');
+    const updatedBody = String(calls[2].params.body);
+    expect(updatedBody).toContain(LABEL_APPLIED_MARKER);
   });
 
   it('re-applies needs-info on reopen when fields are still missing', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug', { 'Account type': '' }),
+      labels: [],
+      user: { type: 'User', login: 'reporter' },
+    };
     const comments = [
-      { id: 77, user: { login: 'github-actions[bot]' }, body: `${MISSING_MARKER}\nold list` },
-    ];
-    const { api, calls } = makeApi(comments);
-    await handleIssue({
-      issue: {
-        number: 12,
-        body: bodyOf('bug', { 'Account type': '' }),
-        labels: [],
-        user: { type: 'User', login: 'reporter' },
+      {
+        id: 77,
+        user: { login: 'github-actions[bot]' },
+        body: renderMissingComment('bug', ['Account type'], 'applied'),
       },
-      action: 'reopened',
-      repo: REPO,
-      api,
-    });
+    ];
+    const { api, calls } = makeApi({ liveIssue: issue, comments });
+    await handleFor(issue, api, 'reopened');
     const names = callNames(calls);
-    expect(names).toEqual(['listComments', 'updateComment', 'addLabels']);
+    expect(names).toEqual([
+      'getIssue',
+      'listComments',
+      'updateComment',
+      'addLabels',
+      'updateComment',
+    ]);
+    expect(calls[2].params.body).toContain(LABEL_PENDING_MARKER);
+    expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
   });
 
   it('removes needs-info and resolves the comment once the issue is complete', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug'),
+      labels: [NEEDS_INFO_LABEL],
+      user: { type: 'User', login: 'reporter' },
+    };
     const comments = [
       {
         id: 77,
         user: { login: 'github-actions[bot]' },
-        body: `${MISSING_MARKER}\nold list`,
+        body: renderMissingComment('bug', ['Library version'], 'applied'),
       },
     ];
-    const { api, calls } = makeApi(comments);
-    const result = await handleIssue({
-      issue: {
-        number: 12,
-        body: bodyOf('bug'),
-        labels: [NEEDS_INFO_LABEL],
-        user: { type: 'User', login: 'reporter' },
-      },
-      action: 'edited',
-      repo: REPO,
-      api,
-    });
+    const { api, calls } = makeApi({ liveIssue: issue, comments });
+    const result = await handleFor(issue, api, 'edited');
     expect(result).toEqual({ skipped: false, kind: 'bug', missing: [] });
     const names = callNames(calls);
-    expect(names).toEqual(['listComments', 'removeLabel', 'updateComment']);
-    expect(calls[2].params.body).toContain(RESOLVED_MARKER);
+    expect(names).toEqual(['getIssue', 'listComments', 'removeLabel', 'updateComment']);
+    expect(calls[3].params.body).toContain(RESOLVED_MARKER);
   });
 
   it('reuses a resolved guidance comment when a later edit makes the issue incomplete', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug', { 'Library version': '' }),
+      labels: [],
+      user: { type: 'User', login: 'reporter' },
+    };
     const comments = [
       {
         id: 77,
@@ -289,26 +423,30 @@ describe('issue intake triage flow', () => {
         body: renderResolvedComment(),
       },
     ];
-    const { api, calls } = makeApi(comments);
-    await handleIssue({
-      issue: {
-        number: 12,
-        body: bodyOf('bug', { 'Library version': '' }),
-        labels: [],
-        user: { type: 'User', login: 'reporter' },
-      },
-      action: 'edited',
-      repo: REPO,
-      api,
-    });
+    const { api, calls } = makeApi({ liveIssue: issue, comments });
+    await handleFor(issue, api, 'edited');
     const names = callNames(calls);
-    expect(names).toEqual(['listComments', 'updateComment', 'addLabels']);
-    expect(calls[1].params.comment_id).toBe(77);
-    const updatedBody = String(calls[1].params.body);
-    expect(updatedBody).toContain(MISSING_MARKER);
+    expect(names).toEqual([
+      'getIssue',
+      'listComments',
+      'updateComment',
+      'addLabels',
+      'updateComment',
+    ]);
+    expect(calls[2].params.comment_id).toBe(77);
+    const pendingBody = String(calls[2].params.body);
+    expect(pendingBody).toContain(MISSING_MARKER);
+    expect(pendingBody).toContain(LABEL_PENDING_MARKER);
+    expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
   });
 
   it('leaves a resolved guidance comment untouched while the issue stays complete', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug'),
+      labels: [],
+      user: { type: 'User', login: 'reporter' },
+    };
     const comments = [
       {
         id: 77,
@@ -316,64 +454,143 @@ describe('issue intake triage flow', () => {
         body: renderResolvedComment(),
       },
     ];
-    const { api, calls } = makeApi(comments);
-    const result = await handleIssue({
-      issue: {
-        number: 12,
-        body: bodyOf('bug'),
-        labels: [],
-        user: { type: 'User', login: 'reporter' },
-      },
-      action: 'edited',
-      repo: REPO,
-      api,
-    });
+    const { api, calls } = makeApi({ liveIssue: issue, comments });
+    const result = await handleFor(issue, api, 'edited');
     expect(result).toEqual({ skipped: false, kind: 'bug', missing: [] });
     const names = callNames(calls);
-    expect(names).toEqual(['listComments']);
+    expect(names).toEqual(['getIssue', 'listComments']);
   });
 
   it('leaves a complete issue without guidance marker untouched', async () => {
-    const { api, calls } = makeApi();
-    const result = await handleIssue({
-      issue: {
-        number: 12,
-        body: bodyOf('bug'),
-        labels: ['bug'],
-        user: { type: 'User', login: 'reporter' },
-      },
-      action: 'opened',
-      repo: REPO,
-      api,
-    });
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug'),
+      labels: ['bug'],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const { api, calls } = makeApi({ liveIssue: issue });
+    const result = await handleFor(issue, api, 'opened');
     expect(result).toEqual({ skipped: false, kind: 'bug', missing: [] });
     const names = callNames(calls);
-    expect(names).toEqual(['listComments']);
+    expect(names).toEqual(['getIssue', 'listComments']);
   });
 
-  it('skips bot issues and not-stale issues without API calls', async () => {
-    const bot = makeApi();
-    const botResult = await handleIssue({
-      issue: { number: 1, body: '', user: { type: 'Bot', login: 'github-actions[bot]' } },
-      action: 'opened',
-      repo: REPO,
-      api: bot.api,
-    });
-    const optedOut = makeApi();
-    const optOutResult = await handleIssue({
-      issue: {
-        number: 2,
-        body: '',
-        labels: [NOT_STALE_LABEL],
-        user: { type: 'User', login: 'reporter' },
+  it('reads live labels before deciding to clear needs-info', async () => {
+    const staleEventIssue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug'),
+      labels: [],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const liveIssue: IIssueInput = {
+      ...staleEventIssue,
+      labels: [NEEDS_INFO_LABEL],
+    };
+    const comments = [
+      {
+        id: 77,
+        user: { login: 'github-actions[bot]' },
+        body: renderMissingComment('bug', ['Library version'], 'applied'),
       },
-      action: 'opened',
-      repo: REPO,
-      api: optedOut.api,
-    });
+    ];
+    const { api, calls } = makeApi({ liveIssue, comments });
+    await handleIssue({ issue: staleEventIssue, action: 'edited', repo: REPO, api });
+    const names = callNames(calls);
+    expect(names).toEqual(['getIssue', 'listComments', 'removeLabel', 'updateComment']);
+    expect(calls[2].params.name).toBe(NEEDS_INFO_LABEL);
+  });
+
+  it('uses live issue body instead of a stale event body', async () => {
+    const staleEventIssue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug'),
+      labels: ['bug'],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const liveIssue: IIssueInput = {
+      ...staleEventIssue,
+      body: bodyOf('bug', { 'Library version': '' }),
+    };
+    const { api, calls } = makeApi({ liveIssue });
+    await handleIssue({ issue: staleEventIssue, action: 'edited', repo: REPO, api });
+    const names = callNames(calls);
+    expect(names).toEqual([
+      'getIssue',
+      'listComments',
+      'createComment',
+      'addLabels',
+      'updateComment',
+    ]);
+  });
+
+  it('keeps a pending marker and retries after a failed label application', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug', { 'Library version': '' }),
+      labels: ['bug'],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const failed = makeApi({ liveIssue: issue, failAddLabels: true });
+    const failedRun = handleFor(issue, failed.api, 'opened');
+    await expect(failedRun).rejects.toThrow('synthetic label failure');
+    const failedNames = callNames(failed.calls);
+    expect(failedNames).toEqual(['getIssue', 'listComments', 'createComment', 'addLabels']);
+    const pendingBody = String(failed.calls[2].params.body);
+    expect(pendingBody).toContain(LABEL_PENDING_MARKER);
+    expect(pendingBody).not.toContain(LABEL_APPLIED_MARKER);
+
+    const pendingComments = [{ id: 88, user: { login: 'github-actions[bot]' }, body: pendingBody }];
+    const retried = makeApi({ liveIssue: issue, comments: pendingComments });
+    await handleFor(issue, retried.api, 'edited');
+    const retriedNames = callNames(retried.calls);
+    expect(retriedNames).toEqual(['getIssue', 'listComments', 'addLabels', 'updateComment']);
+    expect(retried.calls[3].params.comment_id).toBe(88);
+    expect(retried.calls[3].params.body).toContain(LABEL_APPLIED_MARKER);
+  });
+
+  it('finalizes a pending comment when the label is already present', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug', { 'Library version': '' }),
+      labels: ['bug', NEEDS_INFO_LABEL],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const comments = [
+      {
+        id: 88,
+        user: { login: 'github-actions[bot]' },
+        body: renderMissingComment('bug', ['Library version'], 'pending'),
+      },
+    ];
+    const { api, calls } = makeApi({ liveIssue: issue, comments });
+    await handleFor(issue, api, 'edited');
+    const names = callNames(calls);
+    expect(names).toEqual(['getIssue', 'listComments', 'updateComment']);
+    expect(calls[2].params.comment_id).toBe(88);
+    expect(calls[2].params.body).toContain(LABEL_APPLIED_MARKER);
+  });
+
+  it('skips bot issues and not-stale issues without comment or label calls', async () => {
+    const botIssue: IIssueInput = {
+      number: 1,
+      body: '',
+      user: { type: 'Bot', login: 'github-actions[bot]' },
+    };
+    const bot = makeApi({ liveIssue: botIssue });
+    const botResult = await handleFor(botIssue, bot.api, 'opened');
+    const optedOutIssue: IIssueInput = {
+      number: 2,
+      body: '',
+      labels: [NOT_STALE_LABEL],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const optedOut = makeApi({ liveIssue: optedOutIssue });
+    const optOutResult = await handleFor(optedOutIssue, optedOut.api, 'opened');
     expect(botResult.skipped).toBe(true);
     expect(optOutResult.skipped).toBe(true);
-    expect(bot.calls).toEqual([]);
-    expect(optedOut.calls).toEqual([]);
+    const botCalls = callNames(bot.calls);
+    const optOutCalls = callNames(optedOut.calls);
+    expect(botCalls).toEqual(['getIssue']);
+    expect(optOutCalls).toEqual(['getIssue']);
   });
 });

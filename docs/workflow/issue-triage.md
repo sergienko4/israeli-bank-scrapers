@@ -47,19 +47,31 @@ fields in the web UI, but issues created through the API bypass the forms. The
 intake workflow closes that gap on every `opened`, `edited` and `reopened`
 issue event:
 
+- It re-reads the current issue body and labels from the GitHub API on every
+  event instead of trusting the event snapshot, so a stale label list cannot
+  leave `needs-info` behind or skip a newer edit.
 - It expects the `###` headings rendered by the matching form. Bug reports
   need Institution or area, Library version, Node.js version and OS, Account
   type, What happened?, Steps to reproduce, Relevant trace logs, and a checked
   Redaction confirmation. Feature requests need Institution or area, Library
   version, Problem or use case, Proposed solution, and a checked Redaction
-  confirmation.
-- Empty sections and GitHub's `_No response_` placeholder count as missing.
+  confirmation; `Alternatives considered` is recognized as an optional section
+  but not required. Only headings from the matching form act as section
+  boundaries outside fenced code blocks, so user-written `###` subheadings and
+  code samples stay inside their answer.
+- Empty sections, GitHub's `_No response_` placeholder, and a fenced block that
+  contains only a placeholder or no content count as missing.
 - When fields are missing, it posts one bot-owned guidance comment naming the
-  missing headings and applies `needs-info`. Later edits update that same
-  comment instead of posting duplicates.
+  missing headings and applies `needs-info`. The comment records a hidden
+  pending marker before the label write and an applied marker after it
+  succeeds, so an interrupted run retries on the next event instead of
+  misreading the unapplied label as a maintainer removal. Later edits update
+  that same comment instead of posting duplicates.
 - When an edit supplies every required field, it resolves the guidance comment
-  and removes `needs-info` when present. A label applied manually to an issue
-  the validator has not flagged is left alone.
+  and removes `needs-info` when present. A confirmed label that a maintainer
+  removed on an ordinary edit is left removed; reopening the issue re-applies
+  it when fields are still missing. A label applied manually to an issue the
+  validator has not flagged is left alone.
 - Bot-authored issues (for example the dev-tooling watch issue) and issues
   labelled `not-stale` are skipped.
 
@@ -111,9 +123,12 @@ gh issue edit <number> -R sergienko4/israeli-bank-scrapers --add-label needs-inf
 
 - **Opt an issue out entirely:** add `not-stale`. The intake validator and
   both lanes honour it.
-- **Cancel the clock:** remove `needs-info`. An ordinary edit to an issue whose
-  fields are still missing will not re-add a maintainer-removed label; only a
-  reopen re-applies it. Use `not-stale` to opt out of all issue automation.
+- **Cancel the clock:** remove `needs-info`. Once the bot has confirmed the
+  label was applied, an ordinary edit to an issue whose fields are still
+  missing will not re-add a maintainer-removed label; only a reopen re-applies
+  it. If the bot's label write was interrupted, its pending marker makes the
+  next event finish applying the label. Use `not-stale` to opt out of all issue
+  automation.
 - Any comment restarts the seven days, because the action measures from the
   issue's `updated_at`. That includes your own follow-ups, which errs on the
   generous side.

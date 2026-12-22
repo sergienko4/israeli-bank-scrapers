@@ -5,12 +5,17 @@
 /** Issue form kinds validated by the intake workflow. */
 export type IssueKind = 'bug' | 'feature';
 
-/** Required section definition. */
-export interface IRequiredField {
+/** Label-application state stored in the guidance comment. */
+export type LabelState = 'pending' | 'applied';
+
+/** Section definition shared by required and optional form fields. */
+export interface IFormField {
   /** Exact heading rendered by the matching issue form. */
   readonly heading: string;
   /** Whether the section must carry a checked confirmation box. */
   readonly checkbox?: boolean;
+  /** Whether the form accepts the section without an answer. */
+  readonly optional?: boolean;
 }
 
 /** Issue payload fields the intake validator reads. */
@@ -30,15 +35,24 @@ export interface IValidationResult {
 /** Marker and label constants shared with the workflow and tests. */
 export const MISSING_MARKER: string;
 export const RESOLVED_MARKER: string;
+export const LABEL_PENDING_MARKER: string;
+export const LABEL_APPLIED_MARKER: string;
 export const NEEDS_INFO_LABEL: string;
 export const NOT_STALE_LABEL: string;
+
+/**
+ * All sections rendered by one issue form, including optional inputs.
+ * @param kind - Issue form kind.
+ * @returns Field definitions in template order.
+ */
+export function formFields(kind: IssueKind): readonly IFormField[];
 
 /**
  * Required sections for one issue form.
  * @param kind - Issue form kind.
  * @returns Required field definitions in display order.
  */
-export function requiredFields(kind: IssueKind): readonly IRequiredField[];
+export function requiredFields(kind: IssueKind): readonly IFormField[];
 
 /**
  * Whether an issue was authored by a bot account.
@@ -61,9 +75,14 @@ export function validateIssue(input: {
  * Build the comment listing missing form fields.
  * @param kind - Issue form kind.
  * @param missing - Missing field headings.
+ * @param labelState - Whether `needs-info` is still being applied.
  * @returns Guidance comment body.
  */
-export function renderMissingComment(kind: IssueKind, missing: readonly string[]): string;
+export function renderMissingComment(
+  kind: IssueKind,
+  missing: readonly string[],
+  labelState?: LabelState,
+): string;
 
 /**
  * Build the comment shown once required fields are present.
@@ -73,6 +92,7 @@ export function renderResolvedComment(): string;
 
 /** Minimal issue API adapter used by the workflow and tests. */
 export interface IIssueIntakeApi {
+  getIssue(params: { owner: string; repo: string; issue_number: number }): Promise<IIssueInput>;
   listComments(params: {
     owner: string;
     repo: string;
@@ -90,10 +110,11 @@ export interface IIssueIntakeApi {
     repo: string;
     issue_number: number;
     body: string;
-  }): Promise<unknown>;
+  }): Promise<{ readonly id: number }>;
   updateComment(params: {
     owner: string;
     repo: string;
+    issue_number: number;
     comment_id: number;
     body: string;
   }): Promise<unknown>;
@@ -113,7 +134,7 @@ export interface IIssueIntakeApi {
 
 /** Workflow inputs for one issue event. */
 export interface IHandleIssueInput {
-  readonly issue: IIssueInput;
+  readonly issue: { readonly number: number };
   readonly action?: string;
   readonly repo: { readonly owner: string; readonly repo: string };
   readonly api: IIssueIntakeApi;

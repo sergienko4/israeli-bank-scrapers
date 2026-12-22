@@ -10,11 +10,12 @@
  *
  * Rules:
  *   IIW-1  the issue template config disables blank issues
- *   IIW-2  each form's required headings match the validator schema
+ *   IIW-2  each form's rendered headings match the validator schema
  *   IIW-3  the workflow watches issue open/edit/reopen events
  *   IIW-4  the root grants nothing; the job reads contents and writes issues
  *   IIW-5  actions are pinned by commit and the script runs from default branch
  *   IIW-6  the workflow uses the intake module and has no shell step
+ *   IIW-7  the workflow re-reads the live issue through the API
  */
 
 import { readFileSync } from 'node:fs';
@@ -22,7 +23,7 @@ import { join } from 'node:path';
 
 import { parse } from 'yaml';
 
-import { type IssueKind, requiredFields } from '../../../scripts/issue-intake.mjs';
+import { formFields, type IssueKind, requiredFields } from '../../../scripts/issue-intake.mjs';
 
 const ROOT = process.cwd();
 const WORKFLOW_PATH = join(ROOT, '.github/workflows/issue-intake.yml');
@@ -67,6 +68,22 @@ function readYaml(path: string): unknown {
 }
 
 /**
+ * Rendered field labels from one issue form.
+ * @param kind - Issue form kind.
+ * @returns All field labels in template order.
+ */
+function formLabels(kind: IssueKind): readonly string[] {
+  const file = kind === 'feature' ? 'feature_request.yml' : 'bug_report.yml';
+  const path = join(TEMPLATE_DIR, file);
+  const doc = readYaml(path) as { readonly body?: readonly IFormField[] };
+  const body = doc.body ?? [];
+  return body.flatMap(field => {
+    const label = field.attributes?.label;
+    return typeof label === 'string' ? [label] : [];
+  });
+}
+
+/**
  * Required field labels from one issue form.
  * @param kind - Issue form kind.
  * @returns Required labels in template order.
@@ -103,11 +120,14 @@ describe('issue form wiring', () => {
     expect(hasSecurityLink).toBe(true);
   });
 
-  it('[IIW-2] keeps every form required heading in the validator schema', () => {
+  it('[IIW-2] keeps every form heading in the validator schema', () => {
     for (const kind of ['bug', 'feature'] as const) {
-      const schema = requiredFields(kind).map(field => field.heading);
-      const formLabels = requiredFormLabels(kind);
-      expect(formLabels).toEqual(schema);
+      const schema = formFields(kind).map(field => field.heading);
+      const labels = formLabels(kind);
+      expect(labels).toEqual(schema);
+      const requiredSchema = requiredFields(kind).map(field => field.heading);
+      const requiredLabels = requiredFormLabels(kind);
+      expect(requiredLabels).toEqual(requiredSchema);
     }
   });
 });
@@ -147,5 +167,13 @@ describe('issue intake workflow', () => {
     expect(WORKFLOW_TEXT).not.toContain('github.event.issue.body');
     const hasRunStep = JOB.steps.some(step => step.run !== undefined);
     expect(hasRunStep).toBe(false);
+  });
+
+  it('[IIW-7] re-reads the live issue through the API', () => {
+    const script = String(JOB.steps[1].with?.script);
+    expect(script).toContain('issue: { number: context.payload.issue.number }');
+    expect(script).toContain('getIssue');
+    expect(script).toContain('github.rest.issues.get');
+    expect(script).not.toContain('issue: context.payload.issue,');
   });
 });
