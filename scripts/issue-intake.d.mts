@@ -5,9 +5,6 @@
 /** Issue form kinds validated by the intake workflow. */
 export type IssueKind = 'bug' | 'feature';
 
-/** Label-application state stored in the guidance comment. */
-export type LabelState = 'pending' | 'applied' | 'preserved';
-
 /** Section definition shared by required and optional form fields. */
 export interface IFormField {
   /** Exact heading rendered by the matching issue form. */
@@ -21,6 +18,7 @@ export interface IFormField {
 /** Issue payload fields the intake validator reads. */
 export interface IIssueInput {
   readonly number: number;
+  readonly state?: string;
   readonly body?: string;
   readonly labels?: readonly (string | { readonly name?: string })[];
   readonly user?: { readonly type?: string; readonly login?: string };
@@ -35,9 +33,6 @@ export interface IValidationResult {
 /** Marker and label constants shared with the workflow and tests. */
 export const MISSING_MARKER: string;
 export const RESOLVED_MARKER: string;
-export const RESOLVING_MARKER: string;
-export const LABEL_PENDING_MARKER: string;
-export const LABEL_APPLIED_MARKER: string;
 export const NEEDS_INFO_LABEL: string;
 export const NOT_STALE_LABEL: string;
 
@@ -76,14 +71,14 @@ export function validateIssue(input: {
  * Build the comment listing missing form fields.
  * @param kind - Issue form kind.
  * @param missing - Missing field headings.
- * @param labelState - Whether `needs-info` is being applied, applied, or left
- * removed by a maintainer; `preserved` still records the applied marker.
+ * @param isExempt - Whether a maintainer removed `needs-info`, so no closure is
+ * announced.
  * @returns Guidance comment body.
  */
 export function renderMissingComment(
   kind: IssueKind,
   missing: readonly string[],
-  labelState?: LabelState,
+  isExempt?: boolean,
 ): string;
 
 /**
@@ -91,12 +86,6 @@ export function renderMissingComment(
  * @returns Resolved comment body.
  */
 export function renderResolvedComment(): string;
-
-/**
- * Build the intermediate comment persisted before removing `needs-info`.
- * @returns Resolution-in-progress comment body.
- */
-export function renderResolvingComment(): string;
 
 /** Minimal issue API adapter used by the workflow and tests. */
 export interface IIssueIntakeApi {
@@ -111,7 +100,6 @@ export interface IIssueIntakeApi {
       readonly id: number;
       readonly user?: { readonly login?: string };
       readonly body?: string;
-      readonly updated_at?: string;
     }[]
   >;
   listEvents(params: {
@@ -123,7 +111,7 @@ export interface IIssueIntakeApi {
     readonly {
       readonly event: string;
       readonly label?: { readonly name?: string };
-      readonly created_at: string;
+      readonly actor?: { readonly login?: string } | null;
     }[]
   >;
   createComment(params: {
@@ -131,7 +119,7 @@ export interface IIssueIntakeApi {
     repo: string;
     issue_number: number;
     body: string;
-  }): Promise<{ readonly id: number }>;
+  }): Promise<unknown>;
   updateComment(params: {
     owner: string;
     repo: string;
@@ -155,14 +143,13 @@ export interface IIssueIntakeApi {
 /** Workflow inputs for one issue event. */
 export interface IHandleIssueInput {
   readonly issue: { readonly number: number };
-  readonly action?: string;
   readonly repo: { readonly owner: string; readonly repo: string };
   readonly api: IIssueIntakeApi;
 }
 
 /**
  * Validate one issue and apply the matching label and comment changes.
- * @param input - Workflow event inputs and API adapter.
+ * @param input - Issue location and API adapter.
  * @returns Validation outcome and whether the issue was skipped.
  */
 export function handleIssue(input: IHandleIssueInput): Promise<{

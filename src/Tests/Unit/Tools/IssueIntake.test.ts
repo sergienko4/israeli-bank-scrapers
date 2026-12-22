@@ -8,14 +8,11 @@ import {
   type IIssueInput,
   type IIssueIntakeApi,
   type IssueKind,
-  LABEL_APPLIED_MARKER,
-  LABEL_PENDING_MARKER,
   MISSING_MARKER,
   NEEDS_INFO_LABEL,
   NOT_STALE_LABEL,
   renderMissingComment,
   renderResolvedComment,
-  renderResolvingComment,
   RESOLVED_MARKER,
 } from '../../../../scripts/issue-intake.mjs';
 import bodyOf from '../../Helpers/IssueFormBody.js';
@@ -29,7 +26,6 @@ interface IMarkerComment {
   readonly id: number;
   readonly user?: { readonly login?: string };
   readonly body?: string;
-  readonly updated_at?: string;
 }
 
 type LabelEvents = Awaited<ReturnType<IIssueIntakeApi['listEvents']>>;
@@ -104,18 +100,6 @@ function recordListEvents(
 }
 
 /**
- * Creates a `createComment` stub that resolves a fixed comment id.
- * @param calls - Shared recorded call list.
- * @returns A function that records its params and resolves the created comment.
- */
-function recordCreateComment(calls: IRecordedCall[]): IIssueIntakeApi['createComment'] {
-  return (params): Promise<{ readonly id: number }> => {
-    calls.push({ name: 'createComment', params: { ...params } });
-    return Promise.resolve({ id: 88 });
-  };
-}
-
-/**
  * Creates an `addLabels` stub that optionally fails.
  * @param calls - Shared recorded call list.
  * @param fail - Whether to reject like an interrupted label write.
@@ -162,7 +146,7 @@ function makeApi(options: IFakeApiOptions): {
     getIssue: recordGetIssue(calls, options.liveIssue),
     listComments: recordListComments(calls, comments),
     listEvents: recordListEvents(calls, options.events ?? []),
-    createComment: recordCreateComment(calls),
+    createComment: recordCall(calls, 'createComment'),
     updateComment: recordCall(calls, 'updateComment'),
     addLabels: recordAddLabels(calls, options.failAddLabels === true),
     removeLabel: recordRemoveLabel(calls, options.removeLabelStatus),
@@ -191,19 +175,73 @@ interface IHandleResult {
  * Sends one issue event to the intake handler.
  * @param issue - Issue payload used to locate the live issue.
  * @param api - Fake issue API.
- * @param action - Issue event action.
  * @returns Handler result.
  */
-function handleFor(
-  issue: IIssueInput,
-  api: IIssueIntakeApi,
-  action: string,
-): Promise<IHandleResult> {
-  return handleIssue({ issue: { number: issue.number }, action, repo: REPO, api });
+function handleFor(issue: IIssueInput, api: IIssueIntakeApi): Promise<IHandleResult> {
+  return handleIssue({ issue: { number: issue.number }, repo: REPO, api });
 }
 
+const BOT = { login: 'github-actions[bot]' } as const;
+const MAINTAINER = { login: 'maintainer' } as const;
+const ADDED = { event: 'labeled', actor: BOT, label: { name: NEEDS_INFO_LABEL } } as const;
+const REMOVED_BY_BOT = { ...ADDED, event: 'unlabeled' } as const;
+const REMOVED_BY_HAND = { ...REMOVED_BY_BOT, actor: MAINTAINER } as const;
+const OTHER_REMOVED_BY_HAND = { ...REMOVED_BY_HAND, label: { name: 'bug' } } as const;
+const REOPENED = { event: 'reopened', actor: MAINTAINER } as const;
+const ASSIGNED = { event: 'assigned', actor: MAINTAINER } as const;
+
+describe.each([
+  { guidance: 'no', body: undefined },
+  { guidance: 'an open', body: renderMissingComment('bug', ['Account type']) },
+  { guidance: 'a resolved', body: renderResolvedComment() },
+])('incomplete issue without needs-info and with $guidance guidance comment', ({ body }) => {
+  it.each([
+    { history: 'never added', events: [], adds: true },
+    { history: 'removed by a workflow', events: [ADDED, REMOVED_BY_BOT], adds: true },
+    { history: 'removed by hand', events: [ADDED, REMOVED_BY_HAND], adds: false },
+    {
+      history: 'removed by hand, then unrelated changes',
+      events: [ADDED, REMOVED_BY_HAND, OTHER_REMOVED_BY_HAND, ASSIGNED],
+      adds: false,
+    },
+    {
+      history: 'removed by hand, then reopened',
+      events: [ADDED, REMOVED_BY_HAND, REOPENED],
+      adds: true,
+    },
+    {
+      history: 'reopened, then removed by hand',
+      events: [ADDED, REOPENED, REMOVED_BY_HAND],
+      adds: false,
+    },
+    {
+      history: 'removed by a workflow, then another label removed by hand',
+      events: [ADDED, REMOVED_BY_BOT, OTHER_REMOVED_BY_HAND],
+      adds: true,
+    },
+  ])('follows the label history ($history, adds: $adds)', async ({ events, adds }) => {
+    const issue: IIssueInput = {
+      number: 12,
+      body: bodyOf('bug', { 'Library version': '' }),
+      labels: ['bug'],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const comments = body === undefined ? [] : [{ id: 77, user: BOT, body }];
+    const { api, calls } = makeApi({ liveIssue: issue, comments, events });
+    await handleFor(issue, api);
+    const writes = calls.filter(({ name }) => name === 'createComment' || name === 'updateComment');
+    const finalBody = String(writes.at(-1)?.params.body);
+    const isLabelAdded = callNames(calls).includes('addLabels');
+    const isClosureAnnounced = finalBody.includes('seven days');
+    expect(writes[0].name).toBe(body === undefined ? 'createComment' : 'updateComment');
+    expect(finalBody).toContain('- Library version');
+    expect(isLabelAdded).toBe(adds);
+    expect(isClosureAnnounced).toBe(adds);
+  });
+});
+
 describe('issue intake triage flow', () => {
-  it('comments once, applies needs-info and marks the comment applied', async () => {
+  it('comments once, then applies needs-info', async () => {
     const issue: IIssueInput = {
       number: 12,
       body: bodyOf('bug', { 'Library version': '' }),
@@ -211,21 +249,12 @@ describe('issue intake triage flow', () => {
       user: { type: 'User', login: 'reporter' },
     };
     const { api, calls } = makeApi({ liveIssue: issue });
-    const result = await handleFor(issue, api, 'opened');
+    const result = await handleFor(issue, api);
     expect(result).toEqual({ skipped: false, kind: 'bug', missing: ['Library version'] });
     const names = callNames(calls);
-    expect(names).toEqual([
-      'getIssue',
-      'listComments',
-      'createComment',
-      'addLabels',
-      'updateComment',
-    ]);
-    expect(calls[2].params.body).toContain(MISSING_MARKER);
-    expect(calls[2].params.body).toContain(LABEL_PENDING_MARKER);
-    expect(calls[3].params.labels).toEqual([NEEDS_INFO_LABEL]);
-    expect(calls[4].params.comment_id).toBe(88);
-    expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
+    expect(names).toEqual(['getIssue', 'listComments', 'listEvents', 'createComment', 'addLabels']);
+    expect(calls[3].params.body).toContain(MISSING_MARKER);
+    expect(calls[4].params.labels).toEqual([NEEDS_INFO_LABEL]);
   });
 
   it('updates the existing guidance comment without duplicating it or re-labelling', async () => {
@@ -239,114 +268,40 @@ describe('issue intake triage flow', () => {
       {
         id: 77,
         user: { login: 'github-actions[bot]' },
-        body: renderMissingComment('bug', ['Library version'], 'applied'),
+        body: renderMissingComment('bug', ['Library version']),
       },
     ];
     const { api, calls } = makeApi({ liveIssue: issue, comments });
-    await handleFor(issue, api, 'edited');
+    await handleFor(issue, api);
     const names = callNames(calls);
     expect(names).toEqual(['getIssue', 'listComments', 'updateComment']);
     expect(calls[2].params.comment_id).toBe(77);
-    const updatedBody = String(calls[2].params.body);
-    expect(updatedBody).toContain('Account type');
-    expect(updatedBody).toContain(LABEL_APPLIED_MARKER);
+    expect(calls[2].params.body).toContain('- Account type');
   });
 
-  it('respects a maintainer who removed needs-info on an edited flagged issue', async () => {
+  it('removes needs-info and resolves the comment once the issue is complete', async () => {
     const issue: IIssueInput = {
       number: 12,
-      body: bodyOf('bug', { 'Account type': '' }),
-      labels: [],
+      body: bodyOf('bug'),
+      labels: [NEEDS_INFO_LABEL],
       user: { type: 'User', login: 'reporter' },
     };
     const comments = [
       {
         id: 77,
         user: { login: 'github-actions[bot]' },
-        body: renderMissingComment('bug', ['Library version'], 'applied'),
+        body: renderMissingComment('bug', ['Library version']),
       },
     ];
     const { api, calls } = makeApi({ liveIssue: issue, comments });
-    await handleFor(issue, api, 'edited');
+    const result = await handleFor(issue, api);
+    expect(result).toEqual({ skipped: false, kind: 'bug', missing: [] });
     const names = callNames(calls);
-    expect(names).not.toContain('addLabels');
-    const updatedBody = String(calls[2].params.body);
-    expect(updatedBody).toContain(LABEL_APPLIED_MARKER);
-    expect(updatedBody).toContain('- Account type');
-    expect(updatedBody).not.toContain('The `needs-info` label has been added');
-    expect(updatedBody).not.toContain('seven days');
+    expect(names).toEqual(['getIssue', 'listComments', 'removeLabel', 'updateComment']);
+    expect(calls[2].params.name).toBe(NEEDS_INFO_LABEL);
+    expect(calls[3].params.comment_id).toBe(77);
+    expect(calls[3].params.body).toContain(RESOLVED_MARKER);
   });
-
-  // Queued runs are not strictly ordered, so an edit may reach the comment
-  // before the reopen does and leave it `preserved`.
-  it.each(['applied', 'preserved'] as const)(
-    're-applies needs-info on reopen when fields are still missing (%s comment)',
-    async labelState => {
-      const issue: IIssueInput = {
-        number: 12,
-        body: bodyOf('bug', { 'Account type': '' }),
-        labels: [],
-        user: { type: 'User', login: 'reporter' },
-      };
-      const comments = [
-        {
-          id: 77,
-          user: { login: 'github-actions[bot]' },
-          body: renderMissingComment('bug', ['Account type'], labelState),
-        },
-      ];
-      const { api, calls } = makeApi({ liveIssue: issue, comments });
-      await handleFor(issue, api, 'reopened');
-      const names = callNames(calls);
-      expect(names).toEqual([
-        'getIssue',
-        'listComments',
-        'updateComment',
-        'addLabels',
-        'updateComment',
-      ]);
-      expect(calls[2].params.body).toContain(LABEL_PENDING_MARKER);
-      expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
-      expect(calls[4].params.body).toContain('The `needs-info` label has been added');
-    },
-  );
-
-  // With a `preserved` comment, a maintainer took the label off and then added
-  // it back by hand. Completing the form still clears it.
-  it.each(['applied', 'preserved'] as const)(
-    'removes needs-info and resolves the comment once the issue is complete (%s comment)',
-    async labelState => {
-      const issue: IIssueInput = {
-        number: 12,
-        body: bodyOf('bug'),
-        labels: [NEEDS_INFO_LABEL],
-        user: { type: 'User', login: 'reporter' },
-      };
-      const comments = [
-        {
-          id: 77,
-          user: { login: 'github-actions[bot]' },
-          body: renderMissingComment('bug', ['Library version'], labelState),
-        },
-      ];
-      const { api, calls } = makeApi({ liveIssue: issue, comments });
-      const result = await handleFor(issue, api, 'edited');
-      expect(result).toEqual({ skipped: false, kind: 'bug', missing: [] });
-      const names = callNames(calls);
-      expect(names).toEqual([
-        'getIssue',
-        'listComments',
-        'updateComment',
-        'removeLabel',
-        'updateComment',
-      ]);
-      expect(calls[2].params.comment_id).toBe(77);
-      const resolvingBody = renderResolvingComment();
-      expect(calls[2].params.body).toBe(resolvingBody);
-      expect(calls[3].params.name).toBe(NEEDS_INFO_LABEL);
-      expect(calls[4].params.body).toContain(RESOLVED_MARKER);
-    },
-  );
 
   // 404: a maintainer removed the label after this run had read it.
   it.each([
@@ -363,97 +318,38 @@ describe('issue intake triage flow', () => {
       {
         id: 77,
         user: { login: 'github-actions[bot]' },
-        body: renderMissingComment('bug', ['Library version'], 'applied'),
+        body: renderMissingComment('bug', ['Library version']),
       },
     ];
     const { api, calls } = makeApi({ liveIssue: issue, comments, removeLabelStatus: status });
-    const pendingRun = handleFor(issue, api, 'edited');
+    const pendingRun = handleFor(issue, api);
     const [run] = await Promise.allSettled([pendingRun]);
     expect(run.status).toBe(status === 404 ? 'fulfilled' : 'rejected');
     const finalCall = callNames(calls).at(-1);
     expect(finalCall).toBe(lastCall);
   });
 
-  it('recovers an interrupted resolution on a later incomplete edit', async () => {
+  it('resolves the comment when an automatically closed issue is completed', async () => {
     const issue: IIssueInput = {
       number: 12,
-      body: bodyOf('bug', { 'Library version': '' }),
-      labels: [],
-      user: { type: 'User', login: 'reporter' },
-    };
-    const comments = [
-      {
-        id: 77,
-        user: { login: 'github-actions[bot]' },
-        body: renderResolvingComment(),
-      },
-    ];
-    const { api, calls } = makeApi({ liveIssue: issue, comments });
-    await handleFor(issue, api, 'edited');
-    const names = callNames(calls);
-    expect(names).toEqual([
-      'getIssue',
-      'listComments',
-      'updateComment',
-      'addLabels',
-      'updateComment',
-    ]);
-    expect(calls[2].params.comment_id).toBe(77);
-    expect(calls[3].params.labels).toEqual([NEEDS_INFO_LABEL]);
-    expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
-  });
-
-  it('resolves a persisted resolving comment without re-removing the label', async () => {
-    const issue: IIssueInput = {
-      number: 12,
+      state: 'closed',
       body: bodyOf('bug'),
-      labels: [],
+      labels: ['closed-no-response'],
       user: { type: 'User', login: 'reporter' },
     };
     const comments = [
       {
         id: 77,
         user: { login: 'github-actions[bot]' },
-        body: renderResolvingComment(),
+        body: renderMissingComment('bug', ['Library version']),
       },
     ];
     const { api, calls } = makeApi({ liveIssue: issue, comments });
-    await handleFor(issue, api, 'edited');
+    await handleFor(issue, api);
     const names = callNames(calls);
     expect(names).toEqual(['getIssue', 'listComments', 'updateComment']);
     const resolvedBody = renderResolvedComment();
     expect(calls[2].params.body).toBe(resolvedBody);
-  });
-
-  it('reuses a resolved guidance comment when a later edit makes the issue incomplete', async () => {
-    const issue: IIssueInput = {
-      number: 12,
-      body: bodyOf('bug', { 'Library version': '' }),
-      labels: [],
-      user: { type: 'User', login: 'reporter' },
-    };
-    const comments = [
-      {
-        id: 77,
-        user: { login: 'github-actions[bot]' },
-        body: renderResolvedComment(),
-      },
-    ];
-    const { api, calls } = makeApi({ liveIssue: issue, comments });
-    await handleFor(issue, api, 'edited');
-    const names = callNames(calls);
-    expect(names).toEqual([
-      'getIssue',
-      'listComments',
-      'updateComment',
-      'addLabels',
-      'updateComment',
-    ]);
-    expect(calls[2].params.comment_id).toBe(77);
-    const pendingBody = String(calls[2].params.body);
-    expect(pendingBody).toContain(MISSING_MARKER);
-    expect(pendingBody).toContain(LABEL_PENDING_MARKER);
-    expect(calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
   });
 
   it('keeps a needs-info label added by hand after the guidance was resolved', async () => {
@@ -471,7 +367,7 @@ describe('issue intake triage flow', () => {
       },
     ];
     const { api, calls } = makeApi({ liveIssue: issue, comments });
-    const result = await handleFor(issue, api, 'edited');
+    const result = await handleFor(issue, api);
     expect(result).toEqual({ skipped: false, kind: 'bug', missing: [] });
     const names = callNames(calls);
     expect(names).toEqual(['getIssue', 'listComments']);
@@ -485,7 +381,7 @@ describe('issue intake triage flow', () => {
       user: { type: 'User', login: 'reporter' },
     };
     const { api, calls } = makeApi({ liveIssue: issue });
-    const result = await handleFor(issue, api, 'opened');
+    const result = await handleFor(issue, api);
     expect(result).toEqual({ skipped: false, kind: 'bug', missing: [] });
     const names = callNames(calls);
     expect(names).toEqual(['getIssue', 'listComments']);
@@ -506,22 +402,13 @@ describe('issue intake triage flow', () => {
       {
         id: 77,
         user: { login: 'github-actions[bot]' },
-        body: renderMissingComment('bug', ['Library version'], 'applied'),
+        body: renderMissingComment('bug', ['Library version']),
       },
     ];
     const { api, calls } = makeApi({ liveIssue, comments });
-    await handleIssue({ issue: staleEventIssue, action: 'edited', repo: REPO, api });
+    await handleIssue({ issue: staleEventIssue, repo: REPO, api });
     const names = callNames(calls);
-    expect(names).toEqual([
-      'getIssue',
-      'listComments',
-      'updateComment',
-      'removeLabel',
-      'updateComment',
-    ]);
-    const resolvingBody = renderResolvingComment();
-    expect(calls[2].params.body).toBe(resolvingBody);
-    expect(calls[3].params.name).toBe(NEEDS_INFO_LABEL);
+    expect(names).toEqual(['getIssue', 'listComments', 'removeLabel', 'updateComment']);
   });
 
   it('uses live issue body instead of a stale event body', async () => {
@@ -536,18 +423,12 @@ describe('issue intake triage flow', () => {
       body: bodyOf('bug', { 'Library version': '' }),
     };
     const { api, calls } = makeApi({ liveIssue });
-    await handleIssue({ issue: staleEventIssue, action: 'edited', repo: REPO, api });
+    await handleIssue({ issue: staleEventIssue, repo: REPO, api });
     const names = callNames(calls);
-    expect(names).toEqual([
-      'getIssue',
-      'listComments',
-      'createComment',
-      'addLabels',
-      'updateComment',
-    ]);
+    expect(names).toEqual(['getIssue', 'listComments', 'listEvents', 'createComment', 'addLabels']);
   });
 
-  it('keeps a pending marker and retries after a failed label application', async () => {
+  it('retries a failed label write on the next edit', async () => {
     const issue: IIssueInput = {
       number: 12,
       body: bodyOf('bug', { 'Library version': '' }),
@@ -555,75 +436,18 @@ describe('issue intake triage flow', () => {
       user: { type: 'User', login: 'reporter' },
     };
     const failed = makeApi({ liveIssue: issue, failAddLabels: true });
-    const failedRun = handleFor(issue, failed.api, 'opened');
+    const failedRun = handleFor(issue, failed.api);
     await expect(failedRun).rejects.toThrow('synthetic label failure');
-    const failedNames = callNames(failed.calls);
-    expect(failedNames).toEqual(['getIssue', 'listComments', 'createComment', 'addLabels']);
-    const pendingBody = String(failed.calls[2].params.body);
-    expect(pendingBody).toContain(LABEL_PENDING_MARKER);
-    expect(pendingBody).not.toContain(LABEL_APPLIED_MARKER);
+    const postedBody = String(failed.calls[3].params.body);
 
-    const pendingComments = [{ id: 88, user: { login: 'github-actions[bot]' }, body: pendingBody }];
-    const retried = makeApi({ liveIssue: issue, comments: pendingComments });
-    await handleFor(issue, retried.api, 'edited');
-    const retriedNames = callNames(retried.calls);
-    expect(retriedNames).toEqual([
-      'getIssue',
-      'listComments',
-      'listEvents',
-      'addLabels',
-      'updateComment',
-    ]);
-    expect(retried.calls[4].params.comment_id).toBe(88);
-    expect(retried.calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
+    const comments = [{ id: 88, user: { login: 'github-actions[bot]' }, body: postedBody }];
+    const retried = makeApi({ liveIssue: issue, comments });
+    await handleFor(issue, retried.api);
+    const names = callNames(retried.calls);
+    expect(names).toEqual(['getIssue', 'listComments', 'listEvents', 'addLabels']);
   });
 
-  // The comment was saved as pending at 10:00:00. A label added since then means
-  // only the last comment update failed, so a missing label was removed by hand,
-  // unless the issue was reopened afterwards and the label is due again.
-  it.each([
-    { history: 'labelled since', labelledAt: '2026-01-05T10:00:00Z', later: [], adds: false },
-    { history: 'labelled before', labelledAt: '2026-01-05T09:59:59Z', later: [], adds: true },
-    {
-      history: 'reopened since',
-      labelledAt: '2026-01-05T10:00:00Z',
-      later: [{ event: 'reopened', created_at: '2026-01-13T10:00:00Z' }],
-      adds: true,
-    },
-  ])(
-    'settles a pending comment without its label from history ($history, adds: $adds)',
-    async ({ labelledAt, later, adds }) => {
-      const issue: IIssueInput = {
-        number: 12,
-        body: bodyOf('bug', { 'Library version': '' }),
-        labels: ['bug'],
-        user: { type: 'User', login: 'reporter' },
-      };
-      const comments = [
-        {
-          id: 88,
-          user: { login: 'github-actions[bot]' },
-          body: renderMissingComment('bug', ['Library version'], 'pending'),
-          updated_at: '2026-01-05T10:00:00Z',
-        },
-      ];
-      const events = [
-        { event: 'labeled', label: { name: NEEDS_INFO_LABEL }, created_at: labelledAt },
-        { event: 'unlabeled', label: { name: NEEDS_INFO_LABEL }, created_at: labelledAt },
-        ...later,
-      ];
-      const { api, calls } = makeApi({ liveIssue: issue, comments, events });
-      await handleFor(issue, api, 'edited');
-      const isLabelAdded = callNames(calls).includes('addLabels');
-      const finalBody = String(calls.at(-1)?.params.body);
-      const isLabelAnnounced = finalBody.includes('The `needs-info` label has been added');
-      expect(isLabelAdded).toBe(adds);
-      expect(isLabelAnnounced).toBe(adds);
-      expect(finalBody).toContain(LABEL_APPLIED_MARKER);
-    },
-  );
-
-  it('finalizes a pending comment when the label is already present', async () => {
+  it('changes nothing when the comment and label are already right', async () => {
     const issue: IIssueInput = {
       number: 12,
       body: bodyOf('bug', { 'Library version': '' }),
@@ -634,15 +458,27 @@ describe('issue intake triage flow', () => {
       {
         id: 88,
         user: { login: 'github-actions[bot]' },
-        body: renderMissingComment('bug', ['Library version'], 'pending'),
+        body: renderMissingComment('bug', ['Library version']),
       },
     ];
     const { api, calls } = makeApi({ liveIssue: issue, comments });
-    await handleFor(issue, api, 'edited');
+    await handleFor(issue, api);
     const names = callNames(calls);
-    expect(names).toEqual(['getIssue', 'listComments', 'updateComment']);
-    expect(calls[2].params.comment_id).toBe(88);
-    expect(calls[2].params.body).toContain(LABEL_APPLIED_MARKER);
+    expect(names).toEqual(['getIssue', 'listComments']);
+  });
+
+  it('leaves a closed issue alone while fields are missing', async () => {
+    const issue: IIssueInput = {
+      number: 12,
+      state: 'closed',
+      body: bodyOf('bug', { 'Library version': '' }),
+      labels: ['closed-no-response'],
+      user: { type: 'User', login: 'reporter' },
+    };
+    const { api, calls } = makeApi({ liveIssue: issue, events: [ADDED, REMOVED_BY_BOT] });
+    await handleFor(issue, api);
+    const names = callNames(calls);
+    expect(names).toEqual(['getIssue', 'listComments']);
   });
 
   it('skips bot issues and not-stale issues without comment or label calls', async () => {
@@ -652,7 +488,7 @@ describe('issue intake triage flow', () => {
       user: { type: 'Bot', login: 'github-actions[bot]' },
     };
     const bot = makeApi({ liveIssue: botIssue });
-    const botResult = await handleFor(botIssue, bot.api, 'opened');
+    const botResult = await handleFor(botIssue, bot.api);
     const optedOutIssue: IIssueInput = {
       number: 2,
       body: '',
@@ -660,7 +496,7 @@ describe('issue intake triage flow', () => {
       user: { type: 'User', login: 'reporter' },
     };
     const optedOut = makeApi({ liveIssue: optedOutIssue });
-    const optOutResult = await handleFor(optedOutIssue, optedOut.api, 'opened');
+    const optOutResult = await handleFor(optedOutIssue, optedOut.api);
     expect(botResult.skipped).toBe(true);
     expect(optOutResult.skipped).toBe(true);
     const botCalls = callNames(bot.calls);

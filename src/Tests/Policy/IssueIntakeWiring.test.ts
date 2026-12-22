@@ -16,8 +16,7 @@
  *   IIW-5  actions are pinned by commit and the script runs from default branch
  *   IIW-6  the workflow uses the intake module and has no shell step
  *   IIW-7  the workflow re-reads the live issue through the API
- *   IIW-8  runs for one issue all wait their turn, so a later edit cannot
- *          cancel or replace the reopen run that restores `needs-info`
+ *   IIW-8  runs for one issue never overlap, and a started run is not cancelled
  *   IIW-9  both forms offer exactly the institutions the library supports
  */
 
@@ -58,7 +57,6 @@ interface IWorkflowDoc {
   readonly permissions?: object;
   readonly concurrency?: {
     readonly group?: string;
-    readonly queue?: string;
     readonly 'cancel-in-progress'?: boolean;
   };
   readonly jobs: Record<
@@ -217,10 +215,9 @@ describe('issue intake workflow', () => {
     expect(script).not.toContain('issue: context.payload.issue,');
   });
 
-  it('[IIW-8] queues every run for one issue without cancelling any', () => {
+  it('[IIW-8] never overlaps runs for one issue or cancels a started one', () => {
     expect(WORKFLOW.concurrency).toEqual({
       group: 'issue-intake-${{ github.event.issue.number }}',
-      queue: 'max',
       'cancel-in-progress': false,
     });
   });

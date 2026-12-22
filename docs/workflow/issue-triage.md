@@ -66,30 +66,21 @@ issue event:
   appears more than once, one filled copy is enough, so a reporter can add an
   answer without deleting the empty section.
 - When fields are missing, it posts one bot-owned guidance comment naming the
-  missing headings and applies `needs-info`. The comment carries a hidden
-  pending marker until the label write succeeds; only then does it say that the
-  label was added and switch to the applied marker. An interrupted run is
-  therefore retried on the next event instead of being misread as a maintainer
-  removal. If only that last comment update failed, the issue's label history
-  shows that the label was added, so removing it is still respected. Later
-  edits update that same comment instead of posting duplicates. When a
-  maintainer removed the label and that override is preserved, the comment
-  keeps the applied marker but omits the label-added and seven-day closure
-  notice.
-- When an edit supplies every required field, it persists a hidden resolving
-  marker on the guidance comment before removing `needs-info`, then replaces it
-  with the resolved marker. If that sequence is interrupted, the next event
-  either finishes the resolution or re-applies `needs-info` when the issue is
-  incomplete again. A confirmed label that a maintainer removed on an ordinary
-  edit is left removed; reopening the issue re-applies it when fields are still
-  missing. A label applied manually to an issue the validator has not flagged
-  is left alone. On an issue it has flagged, supplying every field removes the
-  label no matter who added it.
-- Runs for the same issue wait in one queue (`queue: max`, up to 100 runs)
-  instead of cancelling each other. By default GitHub keeps only one waiting
-  run, so a later edit could replace the reopen run that restores `needs-info`
-  after an automatic closure. The result does not depend on the order in which
-  the queued runs start.
+  missing headings and applies `needs-info`. Later edits update that same
+  comment instead of posting duplicates. A closed issue gets neither; it is
+  checked again when it is reopened.
+- When an edit supplies every required field, it removes `needs-info` and marks
+  the comment as resolved. A label applied manually to an issue the validator
+  has not flagged is left alone. On an issue it has flagged, supplying every
+  field removes the label no matter who added it.
+- When `needs-info` is absent, the issue's own history decides whether to add
+  it. If a maintainer removed it, it stays off until the issue is reopened, and
+  the next edit drops the seven-day closure notice from the comment. A removal
+  by `github-actions[bot]` does not count, because that is this workflow or the
+  no-response lane clearing its own label.
+- Runs for the same issue never overlap, and each one works from the live issue
+  and its history. An interrupted run is therefore put right by the next event,
+  and nothing is lost when GitHub replaces a waiting run with a newer one.
 - Bot-authored issues (for example the dev-tooling watch issue) and issues
   labelled `not-stale` are skipped.
 
@@ -141,13 +132,9 @@ gh issue edit <number> -R sergienko4/israeli-bank-scrapers --add-label needs-inf
 
 - **Opt an issue out entirely:** add `not-stale`. The intake validator and
   both lanes honour it.
-- **Cancel the clock:** remove `needs-info`. An ordinary edit to an issue whose
-  fields are still missing will not re-add a maintainer-removed label; only a
-  reopen re-applies it. If the bot was mid-way through removing the label, its
-  resolving marker lets the next event finish removal or restore `needs-info`
-  if the issue becomes incomplete again. If the bot's label write was
-  interrupted, its pending marker makes the next event finish applying the
-  label. Use `not-stale` to opt out of all issue automation.
+- **Cancel the clock:** remove `needs-info`. It stays off through later edits.
+  If the issue is reopened and fields are still missing, the validator adds it
+  again. Use `not-stale` to opt out of all issue automation.
 - Any comment restarts the seven days, because the action measures from the
   issue's `updated_at`. That includes your own follow-ups, which errs on the
   generous side.

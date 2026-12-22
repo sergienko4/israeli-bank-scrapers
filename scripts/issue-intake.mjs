@@ -11,9 +11,6 @@
 
 export const MISSING_MARKER = '<!-- issue-intake-missing -->';
 export const RESOLVED_MARKER = '<!-- issue-intake-resolved -->';
-export const RESOLVING_MARKER = '<!-- issue-intake-resolving -->';
-export const LABEL_PENDING_MARKER = '<!-- issue-intake-label-pending -->';
-export const LABEL_APPLIED_MARKER = '<!-- issue-intake-label-applied -->';
 export const NEEDS_INFO_LABEL = 'needs-info';
 export const NOT_STALE_LABEL = 'not-stale';
 
@@ -252,35 +249,28 @@ export function validateIssue(input) {
   return { kind, missing };
 }
 
-// Notification emails carry the first version of a comment, which is the pending
-// one, so it explains the seven-day rule without claiming the label is there.
-const CLOSURE_NOTICE = {
-  pending:
-    ' Issues labelled `needs-info` are closed automatically after seven days without an update, though they can be reopened after the details are added.',
-  applied:
-    ' The `needs-info` label has been added; issues waiting on the reporter for seven days are closed automatically, though they can be reopened after the details are added.',
-  preserved: '',
-};
+// The comment is posted before the label is added, so this must stay true even
+// if that write fails.
+const CLOSURE_NOTICE =
+  ' Issues labelled `needs-info` are closed automatically after seven days without an update, though they can be reopened after the details are added.';
 
 /**
  * Build the comment listing missing form fields.
  * @param {'bug' | 'feature'} kind - Issue form kind.
  * @param {readonly string[]} missing - Missing field headings.
- * @param {'pending' | 'applied' | 'preserved'} [labelState] - Whether `needs-info` is being applied, applied, or left removed by a maintainer.
+ * @param {boolean} [isExempt] - Whether a maintainer removed `needs-info`, so no closure is announced.
  * @returns Guidance comment body.
  */
-export function renderMissingComment(kind, missing, labelState = 'pending') {
+export function renderMissingComment(kind, missing, isExempt = false) {
   const formName = kind === 'feature' ? 'feature request' : 'bug report';
   const fields = missing.map(heading => `- ${heading}`).join('\n');
-  const stateMarker = labelState === 'pending' ? LABEL_PENDING_MARKER : LABEL_APPLIED_MARKER;
   return [
     MISSING_MARKER,
-    stateMarker,
     `Thanks for opening this issue. Some required information from the ${formName} form is missing:`,
     '',
     fields,
     '',
-    `Please edit the issue body to add the missing information using the matching \`### <Field name>\` sections, then save.${CLOSURE_NOTICE[labelState]}`,
+    `Please edit the issue body to add the missing information using the matching \`### <Field name>\` sections, then save.${isExempt ? '' : CLOSURE_NOTICE}`,
     '',
     'For security vulnerabilities, do not post details in a public issue — see `SECURITY.md`.',
   ].join('\n');
@@ -292,31 +282,6 @@ export function renderMissingComment(kind, missing, labelState = 'pending') {
  */
 export function renderResolvedComment() {
   return [RESOLVED_MARKER, 'The required issue fields are now present.'].join('\n');
-}
-
-/**
- * Build the intermediate comment persisted before removing `needs-info`.
- * @returns Resolution-in-progress comment body.
- */
-export function renderResolvingComment() {
-  return [MISSING_MARKER, RESOLVING_MARKER, 'The required issue fields are now present.'].join(
-    '\n',
-  );
-}
-
-/**
- * Read the label-application state from an existing missing-fields comment.
- * @param {string | undefined} body - Bot comment body.
- * @returns `resolving` during resolution, `pending` before label confirmation, otherwise `applied`.
- */
-function labelStateOf(body) {
-  if (typeof body === 'string') {
-    if (body.includes(RESOLVING_MARKER)) return 'resolving';
-    if (body.includes(LABEL_PENDING_MARKER)) return 'pending';
-  }
-  // Comments created before label-state markers are treated as applied so a
-  // genuine maintainer removal still wins on later edits.
-  return 'applied';
 }
 
 /**
@@ -341,26 +306,20 @@ async function findGuidanceComment(api, repo, issueNumber) {
 }
 
 /**
- * Whether the label write behind a guidance comment went through, so that a
- * missing label means someone removed it.
+ * Whether a maintainer took `needs-info` off since the issue was last reopened.
  *
- * A pending comment cannot tell on its own: either the label write failed, or
- * only the comment update after it did. The issue's history can, unless a later
- * reopen asked for the label again.
+ * Removals by the bot do not count: it clears the label once an issue is
+ * complete, and the no-response lane does so when it closes one.
  * @param {{ listEvents: Function }} api - Issue API.
  * @param {{ owner: string, repo: string, issue_number: number }} target - Issue location.
- * @param {{ body?: string, updated_at?: string }} comment - Missing-fields comment.
- * @returns True when `needs-info` was added for this comment.
+ * @returns True when the label should stay off.
  */
-async function labelWasApplied(api, target, comment) {
-  const labelState = labelStateOf(comment.body);
-  if (labelState !== 'pending') return labelState === 'applied';
+async function removedByMaintainer(api, target) {
   const events = await api.listEvents({ ...target, per_page: 100 });
   const latest = events.findLast(
-    ({ event, label }) =>
-      event === 'reopened' || (event === 'labeled' && label?.name === NEEDS_INFO_LABEL),
+    ({ event, label }) => event === 'reopened' || label?.name === NEEDS_INFO_LABEL,
   );
-  return latest?.event === 'labeled' && latest.created_at >= comment.updated_at;
+  return latest?.event === 'unlabeled' && latest.actor?.login !== BOT_LOGIN;
 }
 
 /**
@@ -379,79 +338,41 @@ async function clearNeedsInfo(api, target) {
 /**
  * Validate one issue and apply the matching label and comment changes.
  *
- * The event payload is only used to locate the issue number; body and labels
- * are re-read from the API so stale event snapshots cannot override the
- * issue's current state. Missing-fields comments carry hidden pending/applied
- * markers so an interrupted label write is retried on the next event, and a
- * resolving marker persisted before label removal so an interrupted
- * resolution is recovered instead of looking like a maintainer override.
- * @param {{ issue: { number: number }, action?: string, repo: { owner: string, repo: string }, api: { getIssue: Function, listComments: Function, listEvents: Function, createComment: Function, updateComment: Function, addLabels: Function, removeLabel: Function } }} input - Workflow event inputs and API adapter.
+ * The event only locates the issue. Body, labels and history are read from the
+ * API on every run, so a late, replaced or interrupted run cannot leave a wrong
+ * decision behind: the next run starts from the current state.
+ * @param {{ issue: { number: number }, repo: { owner: string, repo: string }, api: { getIssue: Function, listComments: Function, listEvents: Function, createComment: Function, updateComment: Function, addLabels: Function, removeLabel: Function } }} input - Issue location and API adapter.
  * @returns Validation outcome and whether the issue was skipped.
  */
 export async function handleIssue(input) {
-  const { issue: eventIssue, action, repo, api } = input;
+  const { issue: eventIssue, repo, api } = input;
   const issue = await api.getIssue({ ...repo, issue_number: eventIssue.number });
   const labels = labelNames(issue.labels ?? []);
   if (isBotIssue(issue) || labels.includes(NOT_STALE_LABEL)) {
     return { skipped: true, kind: null, missing: [] };
   }
   const { kind, missing } = validateIssue({ body: issue.body ?? '', labels });
-  const markerComment = await findGuidanceComment(api, repo, issue.number);
-  const isMissingGuidance =
-    markerComment !== undefined && markerComment.body?.includes(MISSING_MARKER) === true;
+  const comment = await findGuidanceComment(api, repo, issue.number);
   const target = { ...repo, issue_number: issue.number };
+  const hasNeedsInfo = labels.includes(NEEDS_INFO_LABEL);
   if (missing.length > 0) {
-    const hasNeedsInfo = labels.includes(NEEDS_INFO_LABEL);
-    const maintainerRemoved =
-      isMissingGuidance &&
-      !hasNeedsInfo &&
-      action !== 'reopened' &&
-      (await labelWasApplied(api, target, markerComment));
-    const addLabel = !hasNeedsInfo && !maintainerRemoved;
-    let commentId = markerComment?.id;
-    const currentBody = markerComment?.body;
-    if (addLabel) {
-      const pendingBody = renderMissingComment(kind, missing, 'pending');
-      if (commentId === undefined) {
-        const created = await api.createComment({ ...target, body: pendingBody });
-        commentId = created.id;
-      } else if (currentBody !== pendingBody) {
-        await api.updateComment({ ...repo, comment_id: commentId, body: pendingBody });
-      }
+    // A closed issue is not waiting for anyone, and reopening it runs this again.
+    if (issue.state === 'closed') return { skipped: false, kind, missing };
+    const isExempt = !hasNeedsInfo && (await removedByMaintainer(api, target));
+    const body = renderMissingComment(kind, missing, isExempt);
+    if (comment === undefined) {
+      await api.createComment({ ...target, body });
+    } else if (comment.body !== body) {
+      await api.updateComment({ ...repo, comment_id: comment.id, body });
+    }
+    if (!hasNeedsInfo && !isExempt) {
       await api.addLabels({ ...target, labels: [NEEDS_INFO_LABEL] });
-      await api.updateComment({
-        ...repo,
-        comment_id: commentId,
-        body: renderMissingComment(kind, missing, 'applied'),
-      });
-    } else {
-      const labelState = maintainerRemoved ? 'preserved' : 'applied';
-      const appliedBody = renderMissingComment(kind, missing, labelState);
-      if (commentId === undefined) {
-        await api.createComment({ ...target, body: appliedBody });
-      } else if (currentBody !== appliedBody) {
-        await api.updateComment({ ...repo, comment_id: commentId, body: appliedBody });
-      }
     }
     return { skipped: false, kind, missing };
   }
-  if (isMissingGuidance) {
-    if (labels.includes(NEEDS_INFO_LABEL)) {
-      const resolvingBody = renderResolvingComment();
-      if (markerComment.body !== resolvingBody) {
-        await api.updateComment({
-          ...repo,
-          comment_id: markerComment.id,
-          body: resolvingBody,
-        });
-      }
-      await clearNeedsInfo(api, target);
-    }
-    await api.updateComment({
-      ...repo,
-      comment_id: markerComment.id,
-      body: renderResolvedComment(),
-    });
+  if (comment?.body.includes(MISSING_MARKER)) {
+    if (hasNeedsInfo) await clearNeedsInfo(api, target);
+    await api.updateComment({ ...repo, comment_id: comment.id, body: renderResolvedComment() });
   }
   return { skipped: false, kind, missing: [] };
 }

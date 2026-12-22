@@ -6,8 +6,6 @@
 import {
   formFields,
   isBotIssue,
-  LABEL_APPLIED_MARKER,
-  LABEL_PENDING_MARKER,
   MISSING_MARKER,
   renderMissingComment,
   renderResolvedComment,
@@ -167,21 +165,15 @@ describe('issue intake validation', () => {
 
   it('renders guidance comments from static field names only', () => {
     const missing = renderMissingComment('bug', ['Library version', 'Relevant trace logs']);
-    const applied = renderMissingComment('bug', ['Library version'], 'applied');
-    const preserved = renderMissingComment('bug', ['Library version'], 'preserved');
+    const exempt = renderMissingComment('bug', ['Library version'], true);
     const resolved = renderResolvedComment();
     expect(missing).toContain(MISSING_MARKER);
-    expect(missing).toContain(LABEL_PENDING_MARKER);
     expect(missing).toContain('bug report form');
     expect(missing).toContain('- Library version');
     expect(missing).toContain('- Relevant trace logs');
-    expect(missing).not.toContain('The `needs-info` label has been added');
     expect(missing).toContain('Issues labelled `needs-info` are closed automatically');
-    expect(applied).toContain('The `needs-info` label has been added');
-    expect(preserved).toContain(LABEL_APPLIED_MARKER);
-    expect(preserved).toContain('- Library version');
-    expect(preserved).not.toContain('The `needs-info` label has been added');
-    expect(preserved).not.toContain('seven days');
+    expect(exempt).toContain('- Library version');
+    expect(exempt).not.toContain('seven days');
     expect(resolved).toContain(RESOLVED_MARKER);
   });
 

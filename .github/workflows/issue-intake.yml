@@ -16,11 +16,8 @@ permissions: {}
 
 concurrency:
   group: issue-intake-${{ github.event.issue.number }}
-  # Every run waits its turn. By default GitHub keeps one waiting run per group,
-  # so a later edit would replace a waiting reopen. Only the reopen re-applies
-  # needs-info after auto-closure; the edit takes the missing label for a
-  # maintainer's removal and leaves it off.
-  queue: max
+  # GitHub keeps only the newest waiting run. That is safe here: each run works
+  # from the live issue and its history, not from the event that started it.
   cancel-in-progress: false
 
 jobs:
@@ -46,15 +43,13 @@ jobs:
             );
             const result = await handleIssue({
               issue: { number: context.payload.issue.number },
-              action: context.payload.action,
               repo: context.repo,
               api: {
                 getIssue: params =>
                   github.rest.issues.get(params).then(response => response.data),
                 listComments: params => github.paginate(github.rest.issues.listComments, params),
                 listEvents: params => github.paginate(github.rest.issues.listEvents, params),
-                createComment: params =>
-                  github.rest.issues.createComment(params).then(response => response.data),
+                createComment: params => github.rest.issues.createComment(params),
                 updateComment: params => github.rest.issues.updateComment(params),
                 addLabels: params => github.rest.issues.addLabels(params),
                 removeLabel: params => github.rest.issues.removeLabel(params),
