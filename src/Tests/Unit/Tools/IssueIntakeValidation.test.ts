@@ -17,6 +17,11 @@ import {
 } from '../../../../scripts/issue-intake.mjs';
 import bodyOf from '../../Helpers/IssueFormBody.js';
 
+/** Close to GitHub's limit of 65,536 characters for an issue body. */
+const LONG_RUN = 65_000;
+/** Far above the cost of a linear scan, far below that of a backtracking one. */
+const PARSE_BUDGET_MS = 1_000;
+
 describe('issue intake validation', () => {
   it('accepts a complete bug report', () => {
     const result = validateIssue({ body: bodyOf('bug'), labels: ['bug'] });
@@ -92,6 +97,30 @@ describe('issue intake validation', () => {
     const body = bodyOf('bug', { 'Relevant trace logs': logs });
     const result = validateIssue({ body, labels: ['bug'] });
     expect(result.missing).toEqual([]);
+  });
+
+  it('does not open a fence on a four-space-indented line', () => {
+    const body = bodyOf('bug', { 'What happened?': 'Output:\n\n    ```\n    [runStep] START' });
+    const result = validateIssue({ body, labels: ['bug'] });
+    expect(result.missing).toEqual([]);
+  });
+
+  // Anyone can open an issue, so a crafted body must not stall the run. Each
+  // shape once made a regex backtrack. The second was cubic, so it stays short
+  // enough for a regression to fail instead of hanging.
+  it.each([
+    { shape: 'spaces inside a heading', body: `### a${' '.repeat(LONG_RUN)}b` },
+    { shape: 'a line separator in a padded heading', body: `### ${' '.repeat(2_000)}a\u2028b` },
+    { shape: 'a line separator after a fence', body: `${'`'.repeat(LONG_RUN)}\u2028` },
+    {
+      shape: 'blank lines in the checkbox section',
+      body: `### Redaction confirmation\n\nx${'\n'.repeat(LONG_RUN)}y`,
+    },
+  ])('parses $shape in linear time', ({ body }) => {
+    const start = performance.now();
+    validateIssue({ body });
+    const elapsed = performance.now() - start;
+    expect(elapsed).toBeLessThan(PARSE_BUDGET_MS);
   });
 
   it('treats fenced empty and no-response sections as missing', () => {

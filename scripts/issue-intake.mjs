@@ -85,11 +85,12 @@ export function isBotIssue(issue) {
 function fenceOpen(line) {
   // CommonMark allows at most three leading spaces on a fence; four spaces
   // make the backticks literal content, such as inside an indented log.
-  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+  const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
   if (match === null) return null;
+  const info = line.slice(match[0].length);
   // CommonMark treats a backtick sequence with a backtick in its info string
   // as inline code, not as a fenced block opener.
-  if (match[1][0] === '`' && match[2].includes('`')) return null;
+  if (match[1][0] === '`' && info.includes('`')) return null;
   return { char: match[1][0], length: match[1].length };
 }
 
@@ -102,6 +103,18 @@ function fenceOpen(line) {
 function fenceClose(line, fence) {
   const match = /^ {0,3}(`{3,}|~{3,})\s*$/u.exec(line);
   return match !== null && match[1][0] === fence.char && match[1].length >= fence.length;
+}
+
+/**
+ * Read the text of a `###` heading.
+ *
+ * Trims instead of matching the padding with a regex: anyone can open an issue,
+ * and a long run of spaces would make `(.+?)\s*$` backtrack quadratically.
+ * @param {string} line - One body line.
+ * @returns Heading text, or an empty string when the line is not a heading.
+ */
+function headingOf(line) {
+  return /^###\s/u.test(line) ? line.slice(3).trim() : '';
 }
 
 /**
@@ -122,8 +135,8 @@ function headingsIn(body) {
       fence = open;
       continue;
     }
-    const heading = /^###\s+(.+?)\s*$/u.exec(line);
-    if (heading !== null) headings.push(heading[1]);
+    const heading = headingOf(line);
+    if (heading !== '') headings.push(heading);
   }
   return headings;
 }
@@ -154,9 +167,9 @@ function sectionsOf(body, recognized) {
       if (active !== null) sections.get(active).push(line);
       continue;
     }
-    const heading = /^###\s+(.+?)\s*$/u.exec(line);
-    if (heading !== null && recognized.has(heading[1])) {
-      active = heading[1];
+    const heading = headingOf(line);
+    if (recognized.has(heading)) {
+      active = heading;
       sections.set(active, []);
       continue;
     }
@@ -196,7 +209,7 @@ function fieldPresent(content, field) {
   if (typeof content !== 'string') return false;
   const text = stripEnclosingFence(content.trim());
   if (text === '' || text.toLowerCase() === NO_RESPONSE) return false;
-  if (field.checkbox === true) return /(?:^|\n)\s*-\s*\[[xX]\]\s*\S/u.test(text);
+  if (field.checkbox === true) return /^[ \t]*-\s*\[[xX]\]\s*\S/mu.test(text);
   return true;
 }
 

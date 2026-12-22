@@ -194,7 +194,9 @@ so it keeps its permissions narrow (`contents: read`, `issues: write`), checks
 out the default branch with `persist-credentials: false`, and runs no shell
 step. The issue body stays in JavaScript data and is never embedded in the
 workflow, a shell command, or a comment; comments contain only the fixed
-schema field names and headings.
+schema field names and headings. Parsing time grows only in proportion to the
+length of the body, so a crafted issue cannot stall the run or the queue
+behind it.
 
 Both workflows are audited by the `zizmor` gate described in
 [Code scanning triage](code-scanning.md).
