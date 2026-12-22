@@ -74,6 +74,22 @@ describe('issue intake validation', () => {
     expect(result.missing).toEqual([]);
   });
 
+  it('accepts an answer added above or below the empty section it replaces', () => {
+    const answer = '### Library version\n\n10.1.3';
+    const unanswered = bodyOf('bug', { 'Library version': '_No response_' });
+    const above = validateIssue({ body: `${answer}\n\n${unanswered}`, labels: ['bug'] });
+    const below = validateIssue({ body: `${unanswered}\n\n${answer}`, labels: ['bug'] });
+    expect(above.missing).toEqual([]);
+    expect(below.missing).toEqual([]);
+  });
+
+  it('reports a repeated section when every copy is empty', () => {
+    const unanswered = bodyOf('bug', { 'Library version': '_No response_' });
+    const body = `### Library version\n\n_No response_\n\n${unanswered}`;
+    const result = validateIssue({ body, labels: ['bug'] });
+    expect(result.missing).toEqual(['Library version']);
+  });
+
   it('infers a complete unlabeled bug report despite a user feature subheading', () => {
     const body = bodyOf('bug', {
       'What happened?': '### Proposed solution\n\nThe scraper logs in and then fails.',
@@ -83,9 +99,10 @@ describe('issue intake validation', () => {
   });
 
   it('ignores headings inside fenced code blocks', () => {
-    const fencedBody = `${bodyOf('bug')}\n\n\`\`\`text\n### Redaction confirmation\n\`\`\``;
+    const quoted = '```text\n### Library version\n10.1.3\n```';
+    const fencedBody = bodyOf('bug', { 'Library version': '', 'Relevant trace logs': quoted });
     const fenced = validateIssue({ body: fencedBody, labels: ['bug'] });
-    expect(fenced.missing).toEqual([]);
+    expect(fenced.missing).toEqual(['Library version']);
     const inferred = validateIssue({
       body: '```text\n### Proposed solution\n```\nThe scraper fails.',
     });

@@ -62,7 +62,9 @@ issue event:
   act as section boundaries outside fenced code blocks, so user-written `###`
   subheadings and code samples stay inside their answer.
 - Empty sections, GitHub's `_No response_` placeholder, and a fenced block that
-  contains only a placeholder or no content count as missing.
+  contains only a placeholder or no content count as missing. When a heading
+  appears more than once, one filled copy is enough, so a reporter can add an
+  answer without deleting the empty section.
 - When fields are missing, it posts one bot-owned guidance comment naming the
   missing headings and applies `needs-info`. The comment records a hidden
   pending marker before the label write and an applied marker after it

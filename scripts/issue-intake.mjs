@@ -146,37 +146,38 @@ function headingsIn(body) {
  *
  * Only headings from the matching form act as boundaries, and headings inside
  * fenced code blocks stay part of their section content. User-written `###`
- * subheadings inside an answer therefore cannot truncate that answer.
+ * subheadings inside an answer therefore cannot truncate that answer. Every
+ * copy of a repeated heading is kept, because a reporter may add an answer
+ * without deleting the empty section it replaces.
  * @param {string} body - Issue body text.
  * @param {ReadonlySet<string>} recognized - Form headings for the matched kind.
- * @returns Map from heading text to trimmed section content.
+ * @returns Sections in document order, with trimmed content.
  */
 function sectionsOf(body, recognized) {
-  const sections = new Map();
+  const sections = [];
   let active = null;
   let fence = null;
   for (const line of body.split(/\r?\n/u)) {
     if (fence !== null) {
       if (fenceClose(line, fence)) fence = null;
-      if (active !== null) sections.get(active).push(line);
+      if (active !== null) active.lines.push(line);
       continue;
     }
     const open = fenceOpen(line);
     if (open !== null) {
       fence = open;
-      if (active !== null) sections.get(active).push(line);
+      if (active !== null) active.lines.push(line);
       continue;
     }
     const heading = headingOf(line);
     if (recognized.has(heading)) {
-      active = heading;
-      sections.set(active, []);
+      active = { heading, lines: [] };
+      sections.push(active);
       continue;
     }
-    if (active !== null) sections.get(active).push(line);
+    if (active !== null) active.lines.push(line);
   }
-  const trimmed = [...sections].map(([heading, lines]) => [heading, lines.join('\n').trim()]);
-  return new Map(trimmed);
+  return sections.map(({ heading, lines }) => ({ heading, content: lines.join('\n').trim() }));
 }
 
 /**
@@ -201,13 +202,12 @@ function stripEnclosingFence(text) {
 
 /**
  * Whether a rendered section supplies a value.
- * @param {string | undefined} content - Section body.
+ * @param {string} content - Trimmed section content.
  * @param {{ checkbox?: boolean }} field - Field rules.
  * @returns True when the section is filled and required confirmation checked.
  */
 function fieldPresent(content, field) {
-  if (typeof content !== 'string') return false;
-  const text = stripEnclosingFence(content.trim());
+  const text = stripEnclosingFence(content);
   if (text === '' || text.toLowerCase() === NO_RESPONSE) return false;
   if (field.checkbox === true) return /^[ \t]*-\s*\[[xX]\]\s*\S/mu.test(text);
   return true;
@@ -242,8 +242,12 @@ export function validateIssue(input) {
   const kind = issueKind(body, labels);
   const recognized = new Set(formFields(kind).map(field => field.heading));
   const sections = sectionsOf(body, recognized);
+  const isFilled = field =>
+    sections.some(
+      ({ heading, content }) => heading === field.heading && fieldPresent(content, field),
+    );
   const missing = requiredFields(kind)
-    .filter(field => !fieldPresent(sections.get(field.heading), field))
+    .filter(field => !isFilled(field))
     .map(field => field.heading);
   return { kind, missing };
 }
