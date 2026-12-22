@@ -1,0 +1,71 @@
+name: Feature request
+description: Suggest a new capability, bank support, or documentation improvement.
+title: ""
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion. Please describe the use case and the affected institution or area. Do not include credentials, session tokens, account/card numbers, or raw bank data. For security vulnerabilities, use the private process in `SECURITY.md`.
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Institution or area
+      description: Which bank, credit card company, or area does this affect?
+      options:
+        - General / tooling / documentation
+        - Amex (amex)
+        - Bank Hapoalim (hapoalim)
+        - Bank Leumi (leumi)
+        - Bank Otsar Hahayal (otsarHahayal)
+        - Bank Yahav (yahav)
+        - Beinleumi (beinleumi)
+        - Discount Bank (discount)
+        - Isracard (isracard)
+        - Massad (massad)
+        - Max (max)
+        - Mercantile Bank (mercantile)
+        - Mizrahi Bank (mizrahi)
+        - One Zero (oneZero)
+        - Pagi (pagi)
+        - PayBox (payBox)
+        - Pepper (pepper)
+        - Visa Cal (visaCal)
+        - Multiple institutions
+        - Other / not listed
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Library version
+      description: Current `@sergienko4/israeli-bank-scrapers` version, or "not using yet".
+      placeholder: "e.g. 10.1.3 or not using yet"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what is missing or painful today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What would you like the library to do?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative approaches you considered.
+  - type: checkboxes
+    id: redaction
+    attributes:
+      label: Redaction confirmation
+      options:
+        - label: I did not include credentials, session tokens, account/card numbers, or raw bank data.
+          required: true

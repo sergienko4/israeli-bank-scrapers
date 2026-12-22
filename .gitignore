@@ -106,6 +106,10 @@ scripts/**
 !scripts/npm-audit/
 !scripts/npm-audit/*.mjs
 !scripts/npm-audit/*.d.mts
+# Issue intake validation run by `issue-intake.yml` on issue events; the
+# `.d.mts` file types the unit tests.
+!scripts/issue-intake.mjs
+!scripts/issue-intake.d.mts
 # The daily dev-tooling watch: the entry point its workflow runs, the
 # modules behind it, and the script that runs it in a container. The
 # `.d.mts` files type the unit tests.

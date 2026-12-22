@@ -1,0 +1,96 @@
+name: Bug report
+description: Report a scraping failure or incorrect result. Required fields help us reproduce without back-and-forth.
+title: ""
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please run the failing scrape with `FORENSIC_TRACE=true`, `LOG_LEVEL=trace`, and `PII_REDACTION=on` (set `RUNS_ROOT` to a private folder you can find if you want a predictable location), then collect the relevant lines from the run folder's `pipeline.log` and the relevant `network/*.json` captures. Redact all credentials, session tokens, account/card numbers, and raw bank data before submitting. For security vulnerabilities, use the private process in `SECURITY.md` instead of a public issue.
+  - type: dropdown
+    id: institution
+    attributes:
+      label: Institution or area
+      description: Which bank, credit card company, or area does this affect?
+      options:
+        - Amex (amex)
+        - Bank Hapoalim (hapoalim)
+        - Bank Leumi (leumi)
+        - Bank Otsar Hahayal (otsarHahayal)
+        - Bank Yahav (yahav)
+        - Beinleumi (beinleumi)
+        - Discount Bank (discount)
+        - Isracard (isracard)
+        - Massad (massad)
+        - Max (max)
+        - Mercantile Bank (mercantile)
+        - Mizrahi Bank (mizrahi)
+        - One Zero (oneZero)
+        - Pagi (pagi)
+        - PayBox (payBox)
+        - Pepper (pepper)
+        - Visa Cal (visaCal)
+        - General / not institution-specific
+        - Multiple institutions
+        - Other / not listed
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Library version
+      description: Exact `@sergienko4/israeli-bank-scrapers` version from `npm ls @sergienko4/israeli-bank-scrapers` or the importer lockfile.
+      placeholder: "e.g. 10.1.3"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Node.js version and OS
+      placeholder: "e.g. Node 24.5.0, macOS 15.5"
+    validations:
+      required: true
+  - type: dropdown
+    id: account_type
+    attributes:
+      label: Account type
+      description: Needed for banks where personal and business flows differ (for example Leumi).
+      options:
+        - Not applicable / unknown
+        - Personal
+        - Business
+        - Both personal and business
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include the exact `errorType`, `errorMessage`, and failing step name from the log, plus the expected result.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal config or code, options/dates used, and whether the failure is consistent or intermittent.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant trace logs
+      description: 'Paste only the lines around the failed attempt from a run with `FORENSIC_TRACE=true` and `LOG_LEVEL=trace` (for example `[runStep] START` / `[runStep] fireStep OK`). Keep `PII_REDACTION=on` and redact values before pasting.'
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: redaction
+    attributes:
+      label: Redaction confirmation
+      options:
+        - label: I removed credentials, session tokens, account/card numbers, and raw bank data from everything I am sharing.
+          required: true

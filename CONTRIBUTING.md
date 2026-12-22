@@ -11,7 +11,16 @@ Any kind of help is welcome, even if you just discover an issue and don't have t
 
 ## Filing issues
 
-While there's no specific template for creating a new issue, please take the time to create a clear description so that it is easy to understand the problem.
+New issues use the GitHub issue forms. The bug report form requires the
+affected institution or area, the exact `@sergienko4/israeli-bank-scrapers`
+version, Node.js version and OS, account type, what happened, reproduction
+steps, relevant trace logs from a run with `FORENSIC_TRACE=true` and
+`LOG_LEVEL=trace`, and a confirmation that sensitive data was removed.
+Keep `PII_REDACTION=on`, and set `RUNS_ROOT` to a private folder you can find
+if you want a predictable location for the run's `pipeline.log` and
+`network/*.json`. Before sharing logs, remove credentials, session tokens,
+account/card numbers, and raw bank data. Report security vulnerabilities
+privately according to [SECURITY.md](./SECURITY.md).
 
 ## Testing the scrapers
 
