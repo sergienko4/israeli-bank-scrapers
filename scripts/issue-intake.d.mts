@@ -121,7 +121,6 @@ export interface IIssueIntakeApi {
   updateComment(params: {
     owner: string;
     repo: string;
-    issue_number: number;
     comment_id: number;
     body: string;
   }): Promise<unknown>;
