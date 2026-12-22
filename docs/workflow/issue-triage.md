@@ -90,6 +90,10 @@ passes the event payload to Node through the API adapter; no issue body text is
 interpolated into shell commands or the workflow file, and the guidance comment
 is built from the fixed schema headings only.
 
+GitHub hides a form it rejects, for example over an empty `title`, and shows the
+reason only on the form file's page. Open a changed form on its branch before
+merging it.
+
 ## The label is the state machine
 
 `actions/stale` decides staleness from `updated_at`. It knows an issue is

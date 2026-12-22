@@ -1,6 +1,5 @@
 name: Bug report
 description: Report a scraping failure or incorrect result. Required fields help us reproduce without back-and-forth.
-title: ""
 labels: ["bug"]
 body:
   - type: markdown

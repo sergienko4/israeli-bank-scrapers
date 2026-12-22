@@ -18,6 +18,7 @@
  *   IIW-7  the workflow re-reads the live issue through the API
  *   IIW-8  runs for one issue never overlap, and a started run is not cancelled
  *   IIW-9  both forms offer exactly the institutions the library supports
+ *   IIW-10 no form leaves a value blank, because GitHub rejects such a form
  */
 
 import { readFileSync } from 'node:fs';
@@ -79,15 +80,38 @@ function readYaml(path: string): unknown {
 }
 
 /**
+ * Parse one issue form.
+ * @param kind - Issue form kind.
+ * @returns Parsed form.
+ */
+function readForm(kind: IssueKind): { readonly body?: readonly IFormField[] } {
+  const file = kind === 'feature' ? 'feature_request.yml' : 'bug_report.yml';
+  const path = join(TEMPLATE_DIR, file);
+  return readYaml(path) as { readonly body?: readonly IFormField[] };
+}
+
+/**
  * Entries of one issue form.
  * @param kind - Issue form kind.
  * @returns Form entries in template order.
  */
 function formBody(kind: IssueKind): readonly IFormField[] {
-  const file = kind === 'feature' ? 'feature_request.yml' : 'bug_report.yml';
-  const path = join(TEMPLATE_DIR, file);
-  const doc = readYaml(path) as { readonly body?: readonly IFormField[] };
-  return doc.body ?? [];
+  return readForm(kind).body ?? [];
+}
+
+/**
+ * Keys that have no value, at any depth.
+ * @param node - Parsed YAML mapping or list.
+ * @returns Names of the blank keys.
+ */
+function blankKeys(node: object): readonly string[] {
+  return Object.entries(node).flatMap(([key, value]: [string, unknown]) => {
+    if (value === null) return [key];
+    if (typeof value === 'object') {
+      return Object.keys(value).length === 0 ? [key] : blankKeys(value);
+    }
+    return typeof value === 'string' && value.trim() === '' ? [key] : [];
+  });
 }
 
 /**
@@ -171,6 +195,12 @@ describe('issue form wiring', () => {
       expect(offered).toEqual(supported);
     },
   );
+
+  it.each(['bug', 'feature'] as const)('[IIW-10] leaves nothing blank in the %s form', kind => {
+    const form = readForm(kind);
+    const blank = blankKeys(form);
+    expect(blank).toEqual([]);
+  });
 });
 
 describe('issue intake workflow', () => {
