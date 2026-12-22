@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug. Please run with the environment variables `FORENSIC_TRACE=true`, `LOG_LEVEL=trace`, and `PII_REDACTION=on`, then collect the relevant lines from the run folder's `pipeline.log`. Redact all credentials, session tokens, account/card numbers, and raw bank data before submitting. For security vulnerabilities, use the private process in `SECURITY.md` instead of a public issue.
+        Thanks for reporting a bug. Please run the failing scrape with `FORENSIC_TRACE=true`, `LOG_LEVEL=trace`, and `PII_REDACTION=on` (set `RUNS_ROOT` to a private folder you can find if you want a predictable location), then collect the relevant lines from the run folder's `pipeline.log` and the relevant `network/*.json` captures. Redact all credentials, session tokens, account/card numbers, and raw bank data before submitting. For security vulnerabilities, use the private process in `SECURITY.md` instead of a public issue.
   - type: dropdown
     id: institution
     attributes:
@@ -82,7 +82,7 @@ body:
     id: logs
     attributes:
       label: Relevant trace logs
-      description: 'Paste only the lines around the failed attempt from a run with `logConfig.level: "trace"` (for example `[runStep] START` / `[runStep] fireStep OK`). Redact values before pasting.'
+      description: 'Paste only the lines around the failed attempt from a run with `FORENSIC_TRACE=true` and `LOG_LEVEL=trace` (for example `[runStep] START` / `[runStep] fireStep OK`). Keep `PII_REDACTION=on` and redact values before pasting.'
       render: text
     validations:
       required: true
