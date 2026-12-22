@@ -252,6 +252,16 @@ export function validateIssue(input) {
   return { kind, missing };
 }
 
+// Notification emails carry the first version of a comment, which is the pending
+// one, so it explains the seven-day rule without claiming the label is there.
+const CLOSURE_NOTICE = {
+  pending:
+    ' Issues labelled `needs-info` are closed automatically after seven days without an update, though they can be reopened after the details are added.',
+  applied:
+    ' The `needs-info` label has been added; issues waiting on the reporter for seven days are closed automatically, though they can be reopened after the details are added.',
+  preserved: '',
+};
+
 /**
  * Build the comment listing missing form fields.
  * @param {'bug' | 'feature'} kind - Issue form kind.
@@ -263,10 +273,6 @@ export function renderMissingComment(kind, missing, labelState = 'pending') {
   const formName = kind === 'feature' ? 'feature request' : 'bug report';
   const fields = missing.map(heading => `- ${heading}`).join('\n');
   const stateMarker = labelState === 'pending' ? LABEL_PENDING_MARKER : LABEL_APPLIED_MARKER;
-  const followUp =
-    labelState === 'preserved'
-      ? 'Please edit the issue body to add the missing information using the matching `### <Field name>` sections, then save.'
-      : 'Please edit the issue body to add the missing information using the matching `### <Field name>` sections, then save. The `needs-info` label has been added; issues waiting on the reporter for seven days are closed automatically, though they can be reopened after the details are added.';
   return [
     MISSING_MARKER,
     stateMarker,
@@ -274,7 +280,7 @@ export function renderMissingComment(kind, missing, labelState = 'pending') {
     '',
     fields,
     '',
-    followUp,
+    `Please edit the issue body to add the missing information using the matching \`### <Field name>\` sections, then save.${CLOSURE_NOTICE[labelState]}`,
     '',
     'For security vulnerabilities, do not post details in a public issue — see `SECURITY.md`.',
   ].join('\n');
@@ -335,6 +341,42 @@ async function findGuidanceComment(api, repo, issueNumber) {
 }
 
 /**
+ * Whether the label write behind a guidance comment went through, so that a
+ * missing label means someone removed it.
+ *
+ * A pending comment cannot tell on its own: either the label write failed, or
+ * only the comment update after it did. The issue's history can, unless a later
+ * reopen asked for the label again.
+ * @param {{ listEvents: Function }} api - Issue API.
+ * @param {{ owner: string, repo: string, issue_number: number }} target - Issue location.
+ * @param {{ body?: string, updated_at?: string }} comment - Missing-fields comment.
+ * @returns True when `needs-info` was added for this comment.
+ */
+async function labelWasApplied(api, target, comment) {
+  const labelState = labelStateOf(comment.body);
+  if (labelState !== 'pending') return labelState === 'applied';
+  const events = await api.listEvents({ ...target, per_page: 100 });
+  const latest = events.findLast(
+    ({ event, label }) =>
+      event === 'reopened' || (event === 'labeled' && label?.name === NEEDS_INFO_LABEL),
+  );
+  return latest?.event === 'labeled' && latest.created_at >= comment.updated_at;
+}
+
+/**
+ * Remove `needs-info`, or carry on if a maintainer removed it during this run.
+ * @param {{ removeLabel: Function }} api - Issue API.
+ * @param {{ owner: string, repo: string, issue_number: number }} target - Issue location.
+ */
+async function clearNeedsInfo(api, target) {
+  try {
+    await api.removeLabel({ ...target, name: NEEDS_INFO_LABEL });
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+}
+
+/**
  * Validate one issue and apply the matching label and comment changes.
  *
  * The event payload is only used to locate the issue number; body and labels
@@ -343,7 +385,7 @@ async function findGuidanceComment(api, repo, issueNumber) {
  * markers so an interrupted label write is retried on the next event, and a
  * resolving marker persisted before label removal so an interrupted
  * resolution is recovered instead of looking like a maintainer override.
- * @param {{ issue: { number: number }, action?: string, repo: { owner: string, repo: string }, api: { getIssue: Function, listComments: Function, createComment: Function, updateComment: Function, addLabels: Function, removeLabel: Function } }} input - Workflow event inputs and API adapter.
+ * @param {{ issue: { number: number }, action?: string, repo: { owner: string, repo: string }, api: { getIssue: Function, listComments: Function, listEvents: Function, createComment: Function, updateComment: Function, addLabels: Function, removeLabel: Function } }} input - Workflow event inputs and API adapter.
  * @returns Validation outcome and whether the issue was skipped.
  */
 export async function handleIssue(input) {
@@ -360,9 +402,11 @@ export async function handleIssue(input) {
   const target = { ...repo, issue_number: issue.number };
   if (missing.length > 0) {
     const hasNeedsInfo = labels.includes(NEEDS_INFO_LABEL);
-    const labelState = isMissingGuidance ? labelStateOf(markerComment.body) : 'none';
     const maintainerRemoved =
-      isMissingGuidance && labelState === 'applied' && !hasNeedsInfo && action !== 'reopened';
+      isMissingGuidance &&
+      !hasNeedsInfo &&
+      action !== 'reopened' &&
+      (await labelWasApplied(api, target, markerComment));
     const addLabel = !hasNeedsInfo && !maintainerRemoved;
     let commentId = markerComment?.id;
     const currentBody = markerComment?.body;
@@ -401,7 +445,7 @@ export async function handleIssue(input) {
           body: resolvingBody,
         });
       }
-      await api.removeLabel({ ...target, name: NEEDS_INFO_LABEL });
+      await clearNeedsInfo(api, target);
     }
     await api.updateComment({
       ...repo,

@@ -29,12 +29,17 @@ interface IMarkerComment {
   readonly id: number;
   readonly user?: { readonly login?: string };
   readonly body?: string;
+  readonly updated_at?: string;
 }
+
+type LabelEvents = Awaited<ReturnType<IIssueIntakeApi['listEvents']>>;
 
 interface IFakeApiOptions {
   readonly liveIssue: IIssueInput;
   readonly comments?: readonly IMarkerComment[];
+  readonly events?: LabelEvents;
   readonly failAddLabels?: boolean;
+  readonly removeLabelStatus?: number;
 }
 
 /**
@@ -83,6 +88,22 @@ function recordListComments(
 }
 
 /**
+ * Creates a `listEvents` stub returning fixed label history.
+ * @param calls - Shared recorded call list.
+ * @param events - Issue events to return.
+ * @returns A function that records its params and resolves the events.
+ */
+function recordListEvents(
+  calls: IRecordedCall[],
+  events: LabelEvents,
+): IIssueIntakeApi['listEvents'] {
+  return (params): Promise<LabelEvents> => {
+    calls.push({ name: 'listEvents', params: { ...params } });
+    return Promise.resolve(events);
+  };
+}
+
+/**
  * Creates a `createComment` stub that resolves a fixed comment id.
  * @param calls - Shared recorded call list.
  * @returns A function that records its params and resolves the created comment.
@@ -109,6 +130,24 @@ function recordAddLabels(calls: IRecordedCall[], fail: boolean): IIssueIntakeApi
 }
 
 /**
+ * Creates a `removeLabel` stub that optionally fails with an HTTP status.
+ * @param calls - Shared recorded call list.
+ * @param status - Status to reject with; omit it to succeed.
+ * @returns A function that records its params and resolves or rejects.
+ */
+function recordRemoveLabel(
+  calls: IRecordedCall[],
+  status?: number,
+): IIssueIntakeApi['removeLabel'] {
+  return (params): Promise<unknown> => {
+    calls.push({ name: 'removeLabel', params: { ...params } });
+    if (status === undefined) return Promise.resolve({});
+    const failure = Object.assign(new Error('synthetic removal failure'), { status });
+    return Promise.reject(failure);
+  };
+}
+
+/**
  * Builds a recording fake of the issue API.
  * @param options - Live issue fixture and optional comment/failure controls.
  * @returns API adapter and recorded calls.
@@ -122,10 +161,11 @@ function makeApi(options: IFakeApiOptions): {
   const api: IIssueIntakeApi = {
     getIssue: recordGetIssue(calls, options.liveIssue),
     listComments: recordListComments(calls, comments),
+    listEvents: recordListEvents(calls, options.events ?? []),
     createComment: recordCreateComment(calls),
     updateComment: recordCall(calls, 'updateComment'),
     addLabels: recordAddLabels(calls, options.failAddLabels === true),
-    removeLabel: recordCall(calls, 'removeLabel'),
+    removeLabel: recordRemoveLabel(calls, options.removeLabelStatus),
   };
   return { api, calls };
 }
@@ -271,7 +311,48 @@ describe('issue intake triage flow', () => {
     },
   );
 
-  it('removes needs-info and resolves the comment once the issue is complete', async () => {
+  // With a `preserved` comment, a maintainer took the label off and then added
+  // it back by hand. Completing the form still clears it.
+  it.each(['applied', 'preserved'] as const)(
+    'removes needs-info and resolves the comment once the issue is complete (%s comment)',
+    async labelState => {
+      const issue: IIssueInput = {
+        number: 12,
+        body: bodyOf('bug'),
+        labels: [NEEDS_INFO_LABEL],
+        user: { type: 'User', login: 'reporter' },
+      };
+      const comments = [
+        {
+          id: 77,
+          user: { login: 'github-actions[bot]' },
+          body: renderMissingComment('bug', ['Library version'], labelState),
+        },
+      ];
+      const { api, calls } = makeApi({ liveIssue: issue, comments });
+      const result = await handleFor(issue, api, 'edited');
+      expect(result).toEqual({ skipped: false, kind: 'bug', missing: [] });
+      const names = callNames(calls);
+      expect(names).toEqual([
+        'getIssue',
+        'listComments',
+        'updateComment',
+        'removeLabel',
+        'updateComment',
+      ]);
+      expect(calls[2].params.comment_id).toBe(77);
+      const resolvingBody = renderResolvingComment();
+      expect(calls[2].params.body).toBe(resolvingBody);
+      expect(calls[3].params.name).toBe(NEEDS_INFO_LABEL);
+      expect(calls[4].params.body).toContain(RESOLVED_MARKER);
+    },
+  );
+
+  // 404: a maintainer removed the label after this run had read it.
+  it.each([
+    { status: 404, outcome: 'finishes', lastCall: 'updateComment' },
+    { status: 500, outcome: 'fails', lastCall: 'removeLabel' },
+  ])('$outcome when removing needs-info returns $status', async ({ status, lastCall }) => {
     const issue: IIssueInput = {
       number: 12,
       body: bodyOf('bug'),
@@ -285,22 +366,12 @@ describe('issue intake triage flow', () => {
         body: renderMissingComment('bug', ['Library version'], 'applied'),
       },
     ];
-    const { api, calls } = makeApi({ liveIssue: issue, comments });
-    const result = await handleFor(issue, api, 'edited');
-    expect(result).toEqual({ skipped: false, kind: 'bug', missing: [] });
-    const names = callNames(calls);
-    expect(names).toEqual([
-      'getIssue',
-      'listComments',
-      'updateComment',
-      'removeLabel',
-      'updateComment',
-    ]);
-    expect(calls[2].params.comment_id).toBe(77);
-    const resolvingBody = renderResolvingComment();
-    expect(calls[2].params.body).toBe(resolvingBody);
-    expect(calls[3].params.name).toBe(NEEDS_INFO_LABEL);
-    expect(calls[4].params.body).toContain(RESOLVED_MARKER);
+    const { api, calls } = makeApi({ liveIssue: issue, comments, removeLabelStatus: status });
+    const pendingRun = handleFor(issue, api, 'edited');
+    const [run] = await Promise.allSettled([pendingRun]);
+    expect(run.status).toBe(status === 404 ? 'fulfilled' : 'rejected');
+    const finalCall = callNames(calls).at(-1);
+    expect(finalCall).toBe(lastCall);
   });
 
   it('recovers an interrupted resolution on a later incomplete edit', async () => {
@@ -496,10 +567,61 @@ describe('issue intake triage flow', () => {
     const retried = makeApi({ liveIssue: issue, comments: pendingComments });
     await handleFor(issue, retried.api, 'edited');
     const retriedNames = callNames(retried.calls);
-    expect(retriedNames).toEqual(['getIssue', 'listComments', 'addLabels', 'updateComment']);
-    expect(retried.calls[3].params.comment_id).toBe(88);
-    expect(retried.calls[3].params.body).toContain(LABEL_APPLIED_MARKER);
+    expect(retriedNames).toEqual([
+      'getIssue',
+      'listComments',
+      'listEvents',
+      'addLabels',
+      'updateComment',
+    ]);
+    expect(retried.calls[4].params.comment_id).toBe(88);
+    expect(retried.calls[4].params.body).toContain(LABEL_APPLIED_MARKER);
   });
+
+  // The comment was saved as pending at 10:00:00. A label added since then means
+  // only the last comment update failed, so a missing label was removed by hand,
+  // unless the issue was reopened afterwards and the label is due again.
+  it.each([
+    { history: 'labelled since', labelledAt: '2026-01-05T10:00:00Z', later: [], adds: false },
+    { history: 'labelled before', labelledAt: '2026-01-05T09:59:59Z', later: [], adds: true },
+    {
+      history: 'reopened since',
+      labelledAt: '2026-01-05T10:00:00Z',
+      later: [{ event: 'reopened', created_at: '2026-01-13T10:00:00Z' }],
+      adds: true,
+    },
+  ])(
+    'settles a pending comment without its label from history ($history, adds: $adds)',
+    async ({ labelledAt, later, adds }) => {
+      const issue: IIssueInput = {
+        number: 12,
+        body: bodyOf('bug', { 'Library version': '' }),
+        labels: ['bug'],
+        user: { type: 'User', login: 'reporter' },
+      };
+      const comments = [
+        {
+          id: 88,
+          user: { login: 'github-actions[bot]' },
+          body: renderMissingComment('bug', ['Library version'], 'pending'),
+          updated_at: '2026-01-05T10:00:00Z',
+        },
+      ];
+      const events = [
+        { event: 'labeled', label: { name: NEEDS_INFO_LABEL }, created_at: labelledAt },
+        { event: 'unlabeled', label: { name: NEEDS_INFO_LABEL }, created_at: labelledAt },
+        ...later,
+      ];
+      const { api, calls } = makeApi({ liveIssue: issue, comments, events });
+      await handleFor(issue, api, 'edited');
+      const isLabelAdded = callNames(calls).includes('addLabels');
+      const finalBody = String(calls.at(-1)?.params.body);
+      const isLabelAnnounced = finalBody.includes('The `needs-info` label has been added');
+      expect(isLabelAdded).toBe(adds);
+      expect(isLabelAnnounced).toBe(adds);
+      expect(finalBody).toContain(LABEL_APPLIED_MARKER);
+    },
+  );
 
   it('finalizes a pending comment when the label is already present', async () => {
     const issue: IIssueInput = {

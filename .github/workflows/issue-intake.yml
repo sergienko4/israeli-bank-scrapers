@@ -52,6 +52,7 @@ jobs:
                 getIssue: params =>
                   github.rest.issues.get(params).then(response => response.data),
                 listComments: params => github.paginate(github.rest.issues.listComments, params),
+                listEvents: params => github.paginate(github.rest.issues.listEvents, params),
                 createComment: params =>
                   github.rest.issues.createComment(params).then(response => response.data),
                 updateComment: params => github.rest.issues.updateComment(params),

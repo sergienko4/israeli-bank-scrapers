@@ -111,6 +111,19 @@ export interface IIssueIntakeApi {
       readonly id: number;
       readonly user?: { readonly login?: string };
       readonly body?: string;
+      readonly updated_at?: string;
+    }[]
+  >;
+  listEvents(params: {
+    owner: string;
+    repo: string;
+    issue_number: number;
+    per_page: number;
+  }): Promise<
+    readonly {
+      readonly event: string;
+      readonly label?: { readonly name?: string };
+      readonly created_at: string;
     }[]
   >;
   createComment(params: {

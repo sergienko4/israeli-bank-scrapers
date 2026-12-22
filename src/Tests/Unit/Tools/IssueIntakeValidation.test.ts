@@ -167,6 +167,7 @@ describe('issue intake validation', () => {
 
   it('renders guidance comments from static field names only', () => {
     const missing = renderMissingComment('bug', ['Library version', 'Relevant trace logs']);
+    const applied = renderMissingComment('bug', ['Library version'], 'applied');
     const preserved = renderMissingComment('bug', ['Library version'], 'preserved');
     const resolved = renderResolvedComment();
     expect(missing).toContain(MISSING_MARKER);
@@ -174,7 +175,9 @@ describe('issue intake validation', () => {
     expect(missing).toContain('bug report form');
     expect(missing).toContain('- Library version');
     expect(missing).toContain('- Relevant trace logs');
-    expect(missing).toContain('The `needs-info` label has been added');
+    expect(missing).not.toContain('The `needs-info` label has been added');
+    expect(missing).toContain('Issues labelled `needs-info` are closed automatically');
+    expect(applied).toContain('The `needs-info` label has been added');
     expect(preserved).toContain(LABEL_APPLIED_MARKER);
     expect(preserved).toContain('- Library version');
     expect(preserved).not.toContain('The `needs-info` label has been added');

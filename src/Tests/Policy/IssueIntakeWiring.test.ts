@@ -213,6 +213,7 @@ describe('issue intake workflow', () => {
     expect(script).toContain('issue: { number: context.payload.issue.number }');
     expect(script).toContain('getIssue');
     expect(script).toContain('github.rest.issues.get');
+    expect(script).toContain('github.paginate(github.rest.issues.listEvents, params)');
     expect(script).not.toContain('issue: context.payload.issue,');
   });
 
