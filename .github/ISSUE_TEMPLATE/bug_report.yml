@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug. Please run with `logConfig.level: "trace"` and redact all credentials, session tokens, account/card numbers, and raw bank data before submitting. For security vulnerabilities, use the private process in `SECURITY.md` instead of a public issue.
+        Thanks for reporting a bug. Please run with the environment variables `FORENSIC_TRACE=true`, `LOG_LEVEL=trace`, and `PII_REDACTION=on`, then collect the relevant lines from the run folder's `pipeline.log`. Redact all credentials, session tokens, account/card numbers, and raw bank data before submitting. For security vulnerabilities, use the private process in `SECURITY.md` instead of a public issue.
   - type: dropdown
     id: institution
     attributes:
