@@ -1,13 +1,12 @@
 /**
- * Issue intake validation and triage actions (`scripts/issue-intake.mjs`).
+ * Comment and label changes made for one issue event
+ * (`scripts/issue-intake.mjs`).
  */
 
 import {
-  formFields,
   handleIssue,
   type IIssueInput,
   type IIssueIntakeApi,
-  isBotIssue,
   type IssueKind,
   LABEL_APPLIED_MARKER,
   LABEL_PENDING_MARKER,
@@ -17,10 +16,9 @@ import {
   renderMissingComment,
   renderResolvedComment,
   renderResolvingComment,
-  requiredFields,
   RESOLVED_MARKER,
-  validateIssue,
 } from '../../../../scripts/issue-intake.mjs';
+import bodyOf from '../../Helpers/IssueFormBody.js';
 
 interface IRecordedCall {
   readonly name: string;
@@ -37,22 +35,6 @@ interface IFakeApiOptions {
   readonly liveIssue: IIssueInput;
   readonly comments?: readonly IMarkerComment[];
   readonly failAddLabels?: boolean;
-}
-
-/**
- * Renders a complete form-shaped body for one issue kind.
- * @param kind - Issue form kind.
- * @param overrides - Optional section replacements.
- * @returns Markdown body with rendered `###` sections.
- */
-function bodyOf(kind: IssueKind, overrides: Readonly<Record<string, string>> = {}): string {
-  const sections = formFields(kind).map(field => {
-    const fallback =
-      field.checkbox === true ? '- [X] I removed sensitive data.' : 'synthetic-value';
-    const value = overrides[field.heading] ?? fallback;
-    return `### ${field.heading}\n\n${value}`;
-  });
-  return sections.join('\n\n');
 }
 
 /**
@@ -179,135 +161,6 @@ function handleFor(
 ): Promise<IHandleResult> {
   return handleIssue({ issue: { number: issue.number }, action, repo: REPO, api });
 }
-
-describe('issue intake validation', () => {
-  it('accepts a complete bug report', () => {
-    const result = validateIssue({ body: bodyOf('bug'), labels: ['bug'] });
-    expect(result).toEqual({ kind: 'bug', missing: [] });
-  });
-
-  it('reports missing and no-response bug sections', () => {
-    const body = bodyOf('bug', {
-      'Library version': '_No response_',
-      'Relevant trace logs': '',
-    });
-    const result = validateIssue({ body, labels: ['bug'] });
-    expect(result.missing).toEqual(['Library version', 'Relevant trace logs']);
-  });
-
-  it('requires the redaction checkbox but accepts either case', () => {
-    const uncheckedBody = bodyOf('bug', { 'Redaction confirmation': '- [ ] I removed it.' });
-    const checkedBody = bodyOf('bug', { 'Redaction confirmation': '- [x] I removed it.' });
-    const unchecked = validateIssue({ body: uncheckedBody });
-    const checked = validateIssue({ body: checkedBody });
-    expect(unchecked.missing).toContain('Redaction confirmation');
-    expect(checked.missing).toEqual([]);
-  });
-
-  it('validates feature requests and infers the kind from headings', () => {
-    const body = bodyOf('feature', { 'Proposed solution': '' });
-    const labeled = validateIssue({ body, labels: ['enhancement'] });
-    const inferred = validateIssue({ body });
-    expect(labeled).toEqual({ kind: 'feature', missing: ['Proposed solution'] });
-    expect(inferred.kind).toBe('feature');
-  });
-
-  it('keeps optional feature sections out of required checks', () => {
-    const optional = formFields('feature').find(
-      field => field.heading === 'Alternatives considered',
-    );
-    expect(optional?.optional).toBe(true);
-    const requiredHeadings = requiredFields('feature').map(field => field.heading);
-    expect(requiredHeadings).not.toContain('Alternatives considered');
-    const body = bodyOf('feature', { 'Alternatives considered': '_No response_' });
-    const result = validateIssue({ body, labels: ['enhancement'] });
-    expect(result.missing).toEqual([]);
-  });
-
-  it('keeps user-written subheadings inside a filled section', () => {
-    const body = bodyOf('bug', {
-      'What happened?': '### Actual behavior\n\nThe scraper logs in and then fails.',
-    });
-    const result = validateIssue({ body, labels: ['bug'] });
-    expect(result.missing).toEqual([]);
-  });
-
-  it('infers a complete unlabeled bug report despite a user feature subheading', () => {
-    const body = bodyOf('bug', {
-      'What happened?': '### Proposed solution\n\nThe scraper logs in and then fails.',
-    });
-    const result = validateIssue({ body });
-    expect(result).toEqual({ kind: 'bug', missing: [] });
-  });
-
-  it('ignores headings inside fenced code blocks', () => {
-    const fencedBody = `${bodyOf('bug')}\n\n\`\`\`text\n### Redaction confirmation\n\`\`\``;
-    const fenced = validateIssue({ body: fencedBody, labels: ['bug'] });
-    expect(fenced.missing).toEqual([]);
-    const inferred = validateIssue({
-      body: '```text\n### Proposed solution\n```\nThe scraper fails.',
-    });
-    expect(inferred.kind).toBe('bug');
-  });
-
-  it('keeps a four-space-indented fence inside logs as literal content', () => {
-    const logs = ['```text', '[runStep] START', '    ```', '[runStep] END', '```'].join('\n');
-    const body = bodyOf('bug', { 'Relevant trace logs': logs });
-    const result = validateIssue({ body, labels: ['bug'] });
-    expect(result.missing).toEqual([]);
-  });
-
-  it('treats fenced empty and no-response sections as missing', () => {
-    const placeholder = validateIssue({
-      body: bodyOf('bug', { 'Relevant trace logs': '```text\n_No response_\n```' }),
-      labels: ['bug'],
-    });
-    const emptyFence = validateIssue({
-      body: bodyOf('bug', { 'Relevant trace logs': '```text\n```' }),
-      labels: ['bug'],
-    });
-    const realLog = validateIssue({
-      body: bodyOf('bug', { 'Relevant trace logs': '```text\n[runStep] START\n```' }),
-      labels: ['bug'],
-    });
-    expect(placeholder.missing).toEqual(['Relevant trace logs']);
-    expect(emptyFence.missing).toEqual(['Relevant trace logs']);
-    expect(realLog.missing).toEqual([]);
-  });
-
-  it('defaults an unlabeled free-form issue to the bug form', () => {
-    const result = validateIssue({ body: 'The scraper fails with login error.' });
-    expect(result.kind).toBe('bug');
-    expect(result.missing).toContain('Library version');
-    expect(result.missing).toContain('Relevant trace logs');
-  });
-
-  it('renders guidance comments from static field names only', () => {
-    const missing = renderMissingComment('bug', ['Library version', 'Relevant trace logs']);
-    const preserved = renderMissingComment('bug', ['Library version'], 'preserved');
-    const resolved = renderResolvedComment();
-    expect(missing).toContain(MISSING_MARKER);
-    expect(missing).toContain(LABEL_PENDING_MARKER);
-    expect(missing).toContain('bug report form');
-    expect(missing).toContain('- Library version');
-    expect(missing).toContain('- Relevant trace logs');
-    expect(missing).toContain('The `needs-info` label has been added');
-    expect(preserved).toContain(LABEL_APPLIED_MARKER);
-    expect(preserved).toContain('- Library version');
-    expect(preserved).not.toContain('The `needs-info` label has been added');
-    expect(preserved).not.toContain('seven days');
-    expect(resolved).toContain(RESOLVED_MARKER);
-  });
-
-  it('recognizes bot accounts', () => {
-    const isBotByType = isBotIssue({ user: { type: 'Bot', login: 'synthetic' } });
-    const isBotByLogin = isBotIssue({ user: { type: 'User', login: 'rename-me[bot]' } });
-    const isHuman = isBotIssue({ user: { type: 'User', login: 'human-reporter' } });
-    expect(isBotByType).toBe(true);
-    expect(isBotByLogin).toBe(true);
-    expect(isHuman).toBe(false);
-  });
-});
 
 describe('issue intake triage flow', () => {
   it('comments once, applies needs-info and marks the comment applied', async () => {
